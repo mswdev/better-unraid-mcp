@@ -242,25 +242,43 @@ describe("array_status disk ids", () => {
     expect(rowIds(structured.caches)).toEqual([CACHE_ID]);
   });
 
-  it("returns structuredContent that satisfies the declared outputSchema", async () => {
+  it("returns structuredContent that satisfies the declared outputSchema for started and stopped arrays", async () => {
     const outputSchema = declaredOutputSchema();
-    const handler = createArrayStatusHandler(fakeExecutor(started));
+    const startedResult = await createArrayStatusHandler(fakeExecutor(started))({
+      response_format: "concise",
+    });
+    const stoppedResult = await createArrayStatusHandler(fakeExecutor(stopped))({
+      response_format: "detailed",
+    });
 
-    const result = await handler({ response_format: "concise" });
-
-    expect(outputSchema.safeParse(result.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(startedResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(stoppedResult.structuredContent).success).toBe(true);
   });
 
-  it("declares an outputSchema that requires an id on every disk row", () => {
+  it("declares an outputSchema that requires an id on every disk row and typed capacity/parity", () => {
     const outputSchema = declaredOutputSchema();
     const { id: _dropped, ...diskWithoutId } = started.array.disks[0];
 
-    const parsed = outputSchema.safeParse({
-      ...started.array,
-      disks: [diskWithoutId],
-      data_age_ms: 0,
-    });
-
-    expect(parsed.success).toBe(false);
+    expect(
+      outputSchema.safeParse({
+        ...started.array,
+        disks: [diskWithoutId],
+        data_age_ms: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      outputSchema.safeParse({
+        ...started.array,
+        capacity: "invalid",
+        data_age_ms: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      outputSchema.safeParse({
+        ...started.array,
+        parityCheckStatus: null,
+        data_age_ms: 0,
+      }).success,
+    ).toBe(false);
   });
 });

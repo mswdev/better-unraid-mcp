@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
   ParityHistoryDocument,
@@ -9,8 +10,8 @@ import {
   type UpsStatusQuery,
 } from "../../types/unraid/graphql.js";
 import { DOCKER_UNAVAILABLE } from "../_shared/errors/require-service.js";
-import { firstText, throwingExecutor } from "../_shared/test-support.js";
-import { createSystemHealthHandler } from "./system-health.js";
+import { captureToolConfig, firstText, throwingExecutor } from "../_shared/test-support.js";
+import { createSystemHealthHandler, registerSystemHealth } from "./system-health.js";
 
 /** No UPS reporting at all — the common case on servers without apcupsd. */
 const NO_UPS: UpsStatusQuery = { upsDevices: [] };
@@ -631,5 +632,39 @@ describe("system_health Docker update semantics", () => {
     expect(firstText(result)).toContain(
       "⚠ docker: 1 container update(s) available, 1 container(s) rebuild-ready, 1 current (docker_container_update).",
     );
+  });
+});
+
+describe("system_health outputSchema", () => {
+  function declaredOutputSchema(): z.ZodType {
+    const config = captureToolConfig((server) =>
+      registerSystemHealth(server, recordingExecutor(healthyFixture()).executor),
+    );
+    return config.outputSchema as z.ZodType;
+  }
+
+  it("validates structuredContent in both healthy and degraded responses", async () => {
+    const outputSchema = declaredOutputSchema();
+    const okHandler = createSystemHealthHandler(recordingExecutor(healthyFixture()).executor);
+    const degraded = healthyFixture();
+    degraded.docker = null;
+    const warnHandler = createSystemHealthHandler(recordingExecutor(degraded).executor);
+
+    const okResult = await okHandler({ response_format: "concise" });
+    const warnResult = await warnHandler({ response_format: "detailed" });
+
+    expect(outputSchema.safeParse(okResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(warnResult.structuredContent).success).toBe(true);
+  });
+
+  it("rejects an unrecognized subsystem severity", () => {
+    const outputSchema = declaredOutputSchema();
+
+    const parsed = outputSchema.safeParse({
+      overall: "ok",
+      subsystems: [{ subsystem: "array", severity: "unknown", detail: "bad" }],
+    });
+
+    expect(parsed.success).toBe(false);
   });
 });

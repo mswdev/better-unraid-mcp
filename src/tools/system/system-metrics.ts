@@ -60,10 +60,76 @@ const inputSchema = z.object({
     ),
 });
 
-/** Shape of the structuredContent payload (deep metric typing adds no safety). */
+const temperatureReadingSchema = z.object({
+  value: z.number(),
+  unit: z.string(),
+});
+
+const temperatureSchema = z.object({
+  sensors: z.array(
+    z.object({
+      name: z.string(),
+      type: z.string(),
+      warning: z.number().nullable(),
+      critical: z.number().nullable(),
+      current: temperatureReadingSchema.extend({ status: z.string() }),
+    }),
+  ),
+  summary: z.object({
+    average: z.number(),
+    warningCount: z.number(),
+    criticalCount: z.number(),
+    hottest: z.object({
+      name: z.string(),
+      current: temperatureReadingSchema,
+    }),
+  }),
+});
+
+const networkInterfaceSchema = z.object({
+  name: z.string(),
+  operstate: z.string().nullable(),
+  rxSec: z.number(),
+  txSec: z.number(),
+  utilizationPercent: z.number().nullable(),
+  bytesReceived: z.string(),
+  bytesSent: z.string(),
+  receiveErrors: z.string(),
+  transmitErrors: z.string(),
+  receiveDropped: z.string(),
+  transmitDropped: z.string(),
+  lastUpdated: z.string(),
+});
+
+/** Shape of the structuredContent payload. */
 const outputSchema = z.object({
-  metrics: z.unknown(),
-  systemTime: z.unknown(),
+  metrics: z.object({
+    cpu: z
+      .object({
+        percentTotal: z.number(),
+        cpus: z.array(z.object({ percentTotal: z.number() })),
+      })
+      .nullable(),
+    memory: z
+      .object({
+        total: z.string(),
+        used: z.string(),
+        free: z.string(),
+        available: z.string(),
+        percentTotal: z.number(),
+        swapTotal: z.string(),
+        swapUsed: z.string(),
+        percentSwapTotal: z.number(),
+      })
+      .nullable(),
+    temperature: temperatureSchema.nullable().optional(),
+    network: z.array(networkInterfaceSchema),
+  }),
+  systemTime: z.object({
+    currentTime: z.string(),
+    timeZone: z.string(),
+    useNtp: z.boolean(),
+  }),
   data_age_ms: z.number(),
 });
 

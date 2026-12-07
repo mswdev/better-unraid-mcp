@@ -27,9 +27,23 @@ const inputSchema = z.object({
     .describe("Case-insensitive substring of the container name; omit to list every container."),
 });
 
+const containerSchema = z.object({
+  id: z
+    .string()
+    .describe(
+      "Container id; pass it to docker_container_action, docker_container_logs, docker_container_remove, docker_container_update, or docker_autostart_set.",
+    ),
+  names: z.array(z.string()),
+  image: z.string(),
+  state: z.string(),
+  status: z.string(),
+  autoStart: z.boolean(),
+  isUpdateAvailable: z.boolean().nullable(),
+});
+
 /** Shape of the structuredContent payload. */
 const outputSchema = z.object({
-  containers: z.array(z.unknown()),
+  containers: z.array(containerSchema),
   data_age_ms: z.number(),
 });
 
