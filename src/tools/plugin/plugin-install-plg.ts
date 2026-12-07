@@ -1,9 +1,16 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import { PluginInstallPlgDocument } from "../../types/unraid/graphql.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { toolError, toolText } from "../_shared/respond.js";
 
@@ -59,7 +66,7 @@ export function createPluginInstallPlgHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: PluginInstallPlgArgs): Promise<CallToolResult> => {
+  return async (args: PluginInstallPlgArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!args.url.endsWith(PLG_SUFFIX)) {
       return toolError(
         `Not a .plg URL: ${args.url}. Native Unraid plugins are installed from a .plg file URL (for API plugins use plugin_add). No changes were made.`,
@@ -69,6 +76,7 @@ export function createPluginInstallPlgHandler(
       flags: args,
       refusalMessage: refusalMessage(args.url),
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

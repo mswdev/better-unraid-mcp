@@ -1,5 +1,12 @@
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import {
+  type CallToolResult,
+  inputRequired,
+  isInputRequiredResult,
+} from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { toolError } from "../respond.js";
+import { firstText } from "../test-support.js";
 import {
   requireConfirmation,
   requireConfirmationInteractive,
@@ -7,7 +14,6 @@ import {
   requireRiskAcknowledgementInteractive,
 } from "./confirm.js";
 import type { ElicitationChannel, ElicitationOutcome } from "./elicitation.js";
-import { firstText } from "./test-support.js";
 
 describe("requireConfirmation", () => {
   it("returns null when confirm is true", () => {
@@ -123,6 +129,32 @@ describe("requireConfirmationInteractive", () => {
 
     expect(refusal?.isError).toBe(true);
     expect(firstText(refusal as CallToolResult)).toMatch(/requires confirmation/i);
+  });
+
+  it("passes through input_required and explicit error outcomes from the channel", async () => {
+    const pending = inputRequired({
+      inputRequests: {
+        confirm: inputRequired.elicit({
+          message: "Confirm?",
+          requestedSchema: z.object({ confirm: z.boolean() }),
+        }),
+      },
+      requestState: "state-token",
+    });
+    const pendingChannel = fakeChannel(pending);
+    const pendingResult = await requireConfirmationInteractive({
+      actionDescription: "restart container plex",
+      channel: pendingChannel.channel,
+    });
+    expect(isInputRequiredResult(pendingResult)).toBe(true);
+
+    const errorChannel = fakeChannel(toolError("Invalid confirmation state."));
+    const errorResult = await requireConfirmationInteractive({
+      actionDescription: "restart container plex",
+      channel: errorChannel.channel,
+    });
+    expect((errorResult as CallToolResult).isError).toBe(true);
+    expect(firstText(errorResult as CallToolResult)).toBe("Invalid confirmation state.");
   });
 
   it("falls back to the argument refusal without a channel", async () => {

@@ -1,8 +1,15 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor, ShellResult } from "../../shell/executor.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { humanizeBytes } from "../_shared/format-bytes.js";
 import { progressContextFrom, startProgressHeartbeat } from "../_shared/progress.js";
@@ -279,7 +286,7 @@ function invalidShareError(share: string): CallToolResult | null {
  * await handler({ response_format: "concise", share: "backups", confirm: true, acknowledge_risk: true });
  */
 export function createFlashBackupHandler(deps: FlashBackupDeps) {
-  return async (args: FlashBackupArgs, extra?: unknown): Promise<CallToolResult> => {
+  return async (args: FlashBackupArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!deps.shell) {
       return sshUnavailableError();
     }
@@ -291,6 +298,7 @@ export function createFlashBackupHandler(deps: FlashBackupDeps) {
       flags: args,
       refusalMessage: refusalMessage(args),
       channel: deps.channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

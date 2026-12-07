@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
@@ -7,8 +7,15 @@ import {
   type DockerAutostartStateQuery,
   DockerSetAutostartDocument,
 } from "../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { DOCKER_UNAVAILABLE, requireService } from "../_shared/errors/require-service.js";
 import {
@@ -159,55 +166,59 @@ function summarize({ ok, changes, containers, persist }: SummaryOptions): string
   return `Autostart updated: ${parts.join(", ")} — ${target}; effective next array/Docker start.`;
 }
 
+interface AutostartSetArgs {
+  response_format: ResponseFormat;
+  changes: Change[];
+  persist: boolean;
+  confirm?: boolean;
+}
+
+function describeAutostartAction(changes: Change[], persist: boolean): string {
+  const targets = changes.map((c) => `${c.id}=${c.auto_start ? "on" : "off"}`).join(", ");
+  return `change Docker autostart (${targets}${persist ? ", persist" : ""})`;
+}
+
+async function applyAutostartChanges(client: GraphQLExecutor, args: AutostartSetArgs) {
+  const { response_format, changes, persist } = args;
+  const state = await client.execute(DockerAutostartStateDocument);
+  const docker = requireService(state.docker, DOCKER_UNAVAILABLE);
+  const validationError = validateChanges(changes, docker.containers);
+  if (validationError) {
+    return toolError(validationError);
+  }
+  const entries = buildEntries(docker.containers, changes);
+  const result = await client.execute(DockerSetAutostartDocument, { entries, persist });
+  const ok = result.docker.updateAutostartConfiguration;
+  const detailed = { ok, persisted: persist, changes: detailChanges(changes, docker.containers) };
+  const concise = summarize({ ok, changes, containers: docker.containers, persist });
+  return formatResponse(response_format, concise, detailed);
+}
+
 /**
  * Creates the `docker_autostart_set` handler bound to a GraphQL executor.
  *
  * @param client - The GraphQL executor used to read containers and write autostart.
+ * @param channel - Optional elicitation channel for interactive confirmation.
  * @returns An MCP handler that merge-safely sets container autostart on boot.
  */
 export function createDockerAutostartSetHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async ({
-    response_format,
-    changes,
-    persist,
-    confirm,
-  }: {
-    response_format: ResponseFormat;
-    changes: Change[];
-    persist: boolean;
-    confirm?: boolean;
-  }): Promise<CallToolResult> => {
+  return async (args: AutostartSetArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const refusal = await requireConfirmationInteractive({
-      confirm,
-      actionDescription: "change Docker autostart configuration",
+      confirm: args.confirm,
+      actionDescription: describeAutostartAction(args.changes, args.persist),
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;
     }
     try {
-      const state = await client.execute(DockerAutostartStateDocument);
-      const docker = requireService(state.docker, DOCKER_UNAVAILABLE);
-      const validationError = validateChanges(changes, docker.containers);
-      if (validationError) {
-        return toolError(validationError);
-      }
-      const entries = buildEntries(docker.containers, changes);
-      const result = await client.execute(DockerSetAutostartDocument, { entries, persist });
-      const ok = result.docker.updateAutostartConfiguration;
-      const detailed = {
-        ok,
-        persisted: persist,
-        changes: detailChanges(changes, docker.containers),
-      };
-      const concise = summarize({ ok, changes, containers: docker.containers, persist });
-      return formatResponse(response_format, concise, detailed);
+      return await applyAutostartChanges(client, args);
     } catch (error) {
-      const message = errorMessage(error);
-      return toolError(`Failed to update Docker autostart: ${message}`);
+      return toolError(`Failed to update Docker autostart: ${errorMessage(error)}`);
     }
   };
 }

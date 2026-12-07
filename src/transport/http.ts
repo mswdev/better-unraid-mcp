@@ -1,35 +1,51 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import type { McpServer } from "@modelcontextprotocol/server";
+import {
+  type NodeMcpRequestHandler,
+  toNodeHandler,
+  toWebRequest,
+} from "@modelcontextprotocol/node";
+import {
+  createMcpHandler,
+  InMemoryServerEventBus,
+  isJsonContentType,
+  isLegacyRequest,
+  type McpRequestContext,
+  type McpServer,
+  type ServerEventBus,
+} from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
+import type { LiveResourceHub } from "../resources/live-resources.js";
+import { isAllowedHost } from "./host-guard.js";
 import { SESSION_SWEEP_INTERVAL_MS, type SessionStore } from "./http-sessions.js";
+import { wrapHandlerWithLiveHub } from "./live-stream-bridge.js";
 
 const MCP_PATH = "/mcp";
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_FORBIDDEN = 403;
 const STATUS_NOT_FOUND = 404;
 const STATUS_PAYLOAD_TOO_LARGE = 413;
 const STATUS_SERVER_ERROR = 500;
 const JSON_RPC_PARSE_ERROR = -32700;
 const JSON_RPC_INTERNAL_ERROR = -32603;
 const JSON_RPC_UNAUTHORIZED = -32001;
+const JSON_RPC_FORBIDDEN = -32000;
 const MAX_BODY_BYTES = 1_000_000;
 const BEARER_PREFIX = "Bearer ";
+const SESSION_METHODS = new Set(["POST", "GET", "DELETE"]);
 
-/** Options controlling the stateless Streamable HTTP server. */
+/** Options controlling the Streamable HTTP server (modern 2026-07-28 + legacy fallback/sessions). */
 export interface HttpTransportOptions {
-  buildServer: () => McpServer;
+  buildServer: (ctx?: McpRequestContext) => McpServer | Promise<McpServer>;
   port: number;
   host: string;
   allowedHosts?: string[];
-  /**
-   * Static token every request must present as `Authorization: Bearer <token>`;
-   * omit only for an explicitly unauthenticated server.
-   */
   bearerToken?: string;
-  /** When present, requests are routed through stateful MCP sessions. */
+  /** When present, 2025-era requests route through stateful MCP sessions alongside stateless 2026-07-28. */
   sessionStore?: SessionStore;
+  liveHub?: LiveResourceHub;
+  eventBus?: ServerEventBus;
   logger: Logger;
 }
 
@@ -37,6 +53,7 @@ export interface HttpTransportOptions {
 export interface HttpServerLike {
   on(event: "error", listener: (error: Error) => void): unknown;
   listen(port: number, host: string, onListening: () => void): unknown;
+  close?(callback?: (error?: Error) => void): unknown;
 }
 
 /** Creates an HTTP server around a request listener: `node:http`'s `createServer` outside tests. */
@@ -44,19 +61,24 @@ export type HttpServerFactory = (
   listener: (request: IncomingMessage, response: ServerResponse) => void,
 ) => HttpServerLike;
 
-/** HTTP methods the session-mode endpoint accepts (GET carries the SSE stream). */
-const SESSION_METHODS = new Set(["POST", "GET", "DELETE"]);
-
-/** True when the method is acceptable for the configured mode. */
-function isSupportedMethod(method: string | undefined, sessions: boolean): boolean {
-  if (sessions) {
-    return SESSION_METHODS.has(method ?? "");
-  }
-  return method === "POST";
+/** Handle returned by {@link startHttp} to cleanly close the HTTP listener and MCP handlers. */
+export interface HttpServerHandle {
+  close(): Promise<void>;
 }
+
+interface HttpDispatcher {
+  modernNodeHandler: NodeMcpRequestHandler;
+  close(): Promise<void>;
+}
+
+const dispatcherCache = new WeakMap<HttpTransportOptions, HttpDispatcher>();
 
 /** Thrown when a request body exceeds the configured size limit. */
 export class PayloadTooLargeError extends Error {}
+
+function isSupportedMethod(method: string | undefined, sessions: boolean): boolean {
+  return sessions ? SESSION_METHODS.has(method ?? "") : method === "POST";
+}
 
 /**
  * Reads a request body up to `maxBytes`, parsing it as JSON.
@@ -92,7 +114,6 @@ export function requestPath(request: IncomingMessage): string {
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 }
 
-/** Writes a JSON-RPC error response, unless headers were already sent. */
 function writeJsonRpcError(
   response: ServerResponse,
   details: { status: number; code: number; message: string },
@@ -109,14 +130,12 @@ function writeJsonRpcError(
   response.writeHead(details.status, { "content-type": "application/json" }).end(body);
 }
 
-/** Constant-time token comparison over fixed-length digests (no length leak). */
 function tokensMatch(provided: string, expected: string): boolean {
   const providedDigest = createHash("sha256").update(provided).digest();
   const expectedDigest = createHash("sha256").update(expected).digest();
   return timingSafeEqual(providedDigest, expectedDigest);
 }
 
-/** Extracts the bearer token from the Authorization header, if present. */
 function extractBearerToken(request: IncomingMessage): string | undefined {
   const header = request.headers?.authorization;
   if (typeof header !== "string" || !header.startsWith(BEARER_PREFIX)) {
@@ -125,7 +144,6 @@ function extractBearerToken(request: IncomingMessage): string | undefined {
   return header.slice(BEARER_PREFIX.length);
 }
 
-/** True when no token is required, or the request presents the right one. */
 function isAuthorized(request: IncomingMessage, expectedToken: string | undefined): boolean {
   if (expectedToken === undefined) {
     return true;
@@ -134,7 +152,6 @@ function isAuthorized(request: IncomingMessage, expectedToken: string | undefine
   return provided !== undefined && tokensMatch(provided, expectedToken);
 }
 
-/** Writes a 401 with a WWW-Authenticate challenge, JSON-RPC shaped. */
 function writeUnauthorized(response: ServerResponse): void {
   const body = JSON.stringify({
     jsonrpc: "2.0",
@@ -152,57 +169,119 @@ function writeUnauthorized(response: ServerResponse): void {
     .end(body);
 }
 
-/** Writes a plain 404 with a diagnostic hint. */
 function writeNotFound(response: ServerResponse): void {
   const body = JSON.stringify({ error: "Not found. POST JSON-RPC to /mcp." });
   response.writeHead(STATUS_NOT_FOUND, { "content-type": "application/json" }).end(body);
 }
 
-/** Builds a per-request transport, enabling DNS-rebinding protection when hosts are allow-listed. */
-function buildTransport(allowedHosts?: string[]): NodeStreamableHTTPServerTransport {
-  return new NodeStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-    enableDnsRebindingProtection: allowedHosts !== undefined,
-    allowedHosts,
+function createDispatcher(options: HttpTransportOptions): HttpDispatcher {
+  const onError = (error: Error) => options.logger.error({ err: error }, "MCP HTTP handler error");
+  const eventBus = options.eventBus ?? new InMemoryServerEventBus(onError);
+  const stopHub = options.liveHub
+    ? options.liveHub.onUpdate((uri) => eventBus.publish({ kind: "resource_updated", uri }))
+    : undefined;
+  const rawHandler = createMcpHandler((ctx) => options.buildServer(ctx), {
+    legacy: options.sessionStore ? "reject" : "stateless",
+    bus: eventBus,
+    maxRequestBodySize: MAX_BODY_BYTES,
+    onerror: onError,
   });
+  const wrapped = wrapHandlerWithLiveHub(rawHandler, options.liveHub);
+  const modernNodeHandler = toNodeHandler(wrapped, {
+    maxRequestBodySize: MAX_BODY_BYTES,
+    onerror: onError,
+  });
+  return {
+    modernNodeHandler,
+    close: async () => {
+      stopHub?.();
+      await wrapped.close();
+      await options.sessionStore?.closeAll();
+    },
+  };
 }
 
-/** Handles a single POST /mcp request through a fresh server + transport. */
-async function handleMcpRequest(
+function getDispatcher(options: HttpTransportOptions): HttpDispatcher {
+  const existing = dispatcherCache.get(options);
+  if (existing) {
+    return existing;
+  }
+  const created = createDispatcher(options);
+  dispatcherCache.set(options, created);
+  return created;
+}
+
+function normalizeRequestHeaders(request: IncomingMessage): IncomingMessage {
+  return request.headers
+    ? request
+    : (Object.assign(Object.create(request), { headers: {} }) as IncomingMessage);
+}
+
+function hasNonJsonContentType(request: IncomingMessage): boolean {
+  const raw = request.headers?.["content-type"];
+  return typeof raw === "string" && !isJsonContentType(raw);
+}
+
+async function dispatchPost(
   request: IncomingMessage,
   response: ServerResponse,
   options: HttpTransportOptions,
 ): Promise<void> {
+  const dispatcher = getDispatcher(options);
+  const normalized = normalizeRequestHeaders(request);
+  if (hasNonJsonContentType(normalized)) {
+    await dispatcher.modernNodeHandler(normalized, response);
+    return;
+  }
   const body = await readJsonBody(request, MAX_BODY_BYTES);
-  const server = options.buildServer();
-  const transport = buildTransport(options.allowedHosts);
-  response.on("close", () => {
-    void transport.close();
-    void server.close();
-  });
-  await server.connect(transport);
-  await transport.handleRequest(request, response, body);
-}
-
-/** Sends the request through the session store when enabled, else stateless. */
-async function dispatchMcpRequest(
-  request: IncomingMessage,
-  response: ServerResponse,
-  options: HttpTransportOptions,
-): Promise<void> {
-  if (options.sessionStore) {
-    const body =
-      request.method === "POST" ? await readJsonBody(request, MAX_BODY_BYTES) : undefined;
+  if (!options.sessionStore) {
+    await dispatcher.modernNodeHandler(normalized, response, body);
+    return;
+  }
+  const probe = await toWebRequest(normalized, body, { maxRequestBodySize: MAX_BODY_BYTES });
+  if (await isLegacyRequest(probe, body, { maxRequestBodySize: MAX_BODY_BYTES })) {
     await options.sessionStore.handle(request, response, body);
     return;
   }
-  await handleMcpRequest(request, response, options);
+  await dispatcher.modernNodeHandler(normalized, response, body);
+}
+
+async function handleSessionNonPost(
+  request: IncomingMessage,
+  response: ServerResponse,
+  sessionStore: SessionStore,
+): Promise<void> {
+  await sessionStore.handle(request, response, undefined);
+}
+
+function handleRouteFailure(error: unknown, response: ServerResponse, logger: Logger): void {
+  if (error instanceof PayloadTooLargeError) {
+    writeJsonRpcError(response, {
+      status: STATUS_PAYLOAD_TOO_LARGE,
+      code: JSON_RPC_PARSE_ERROR,
+      message: "Request body too large",
+    });
+    return;
+  }
+  if (error instanceof SyntaxError) {
+    writeJsonRpcError(response, {
+      status: STATUS_BAD_REQUEST,
+      code: JSON_RPC_PARSE_ERROR,
+      message: "Parse error",
+    });
+    return;
+  }
+  logger.error({ err: error }, "Unhandled error in MCP HTTP handler");
+  writeJsonRpcError(response, {
+    status: STATUS_SERVER_ERROR,
+    code: JSON_RPC_INTERNAL_ERROR,
+    message: "Internal server error",
+  });
 }
 
 /**
- * Routes one HTTP request, mapping parse/size/internal failures to clean
- * error responses instead of crashing the process.
+ * Routes one HTTP request, enforcing method/path, `Host` allow-list, and bearer
+ * token checks before dispatching across modern 2026-07-28 and legacy paths.
  *
  * @param request - The incoming HTTP request.
  * @param response - The HTTP response to write.
@@ -219,73 +298,100 @@ export async function routeRequest(
     writeNotFound(response);
     return;
   }
+  if (!isAllowedHost(request.headers?.host, options.allowedHosts)) {
+    writeJsonRpcError(response, {
+      status: STATUS_FORBIDDEN,
+      code: JSON_RPC_FORBIDDEN,
+      message: "Invalid Host header",
+    });
+    return;
+  }
   if (!isAuthorized(request, options.bearerToken)) {
     writeUnauthorized(response);
     return;
   }
   try {
-    await dispatchMcpRequest(request, response, options);
+    if (request.method === "POST" || !options.sessionStore) {
+      await dispatchPost(request, response, options);
+      return;
+    }
+    await handleSessionNonPost(request, response, options.sessionStore);
   } catch (error) {
-    if (error instanceof PayloadTooLargeError) {
-      writeJsonRpcError(response, {
-        status: STATUS_PAYLOAD_TOO_LARGE,
-        code: JSON_RPC_PARSE_ERROR,
-        message: "Request body too large",
-      });
-      return;
-    }
-    if (error instanceof SyntaxError) {
-      writeJsonRpcError(response, {
-        status: STATUS_BAD_REQUEST,
-        code: JSON_RPC_PARSE_ERROR,
-        message: "Parse error",
-      });
-      return;
-    }
-    options.logger.error({ err: error }, "Unhandled error in MCP HTTP handler");
-    writeJsonRpcError(response, {
-      status: STATUS_SERVER_ERROR,
-      code: JSON_RPC_INTERNAL_ERROR,
-      message: "Internal server error",
-    });
+    handleRouteFailure(error, response, options.logger);
   }
 }
 
+function closeHttpServer(httpServer: HttpServerLike): Promise<void> {
+  if (!httpServer.close) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    httpServer.close?.((error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+function buildServerHandle(input: {
+  httpServer: HttpServerLike;
+  sweeper?: ReturnType<typeof setInterval>;
+  dispatcher: HttpDispatcher;
+}): HttpServerHandle {
+  return {
+    close: async () => {
+      if (input.sweeper) {
+        clearInterval(input.sweeper);
+      }
+      await input.dispatcher.close();
+      await closeHttpServer(input.httpServer);
+    },
+  };
+}
+
+function createRequestListener(options: HttpTransportOptions) {
+  return (request: IncomingMessage, response: ServerResponse) => {
+    routeRequest(request, response, options).catch((error) => {
+      options.logger.error({ err: error }, "Fatal error routing MCP request");
+      if (!response.headersSent) {
+        response.writeHead(STATUS_SERVER_ERROR).end();
+      }
+    });
+  };
+}
+
 /**
- * Starts a stateless Streamable HTTP server. Each POST /mcp builds a fresh
- * server + transport (no session state) and returns a single JSON response.
+ * Starts the Streamable HTTP server supporting 2026-07-28 stateless discovery,
+ * `input_required`, and SSE `subscriptions/listen` alongside optional stateful
+ * legacy sessions.
  *
  * @param options - Server factory, bind host/port, allowed hosts, and logger.
  * @param createHttpServer - Builds the listening server; `node:http` `createServer` outside tests.
- * @returns A promise that resolves once the server is listening.
- * @throws Error when the server cannot bind to the requested host/port.
+ * @returns Handle whose `close()` shuts down the HTTP server and active MCP handlers.
  */
 export function startHttp(
   options: HttpTransportOptions,
   createHttpServer: HttpServerFactory = createServer,
-): Promise<void> {
+): Promise<HttpServerHandle> {
+  const dispatcher = getDispatcher(options);
   return new Promise((resolve, reject) => {
-    const httpServer = createHttpServer((request, response) => {
-      routeRequest(request, response, options).catch((error) => {
-        options.logger.error({ err: error }, "Fatal error routing MCP request");
-        if (!response.headersSent) {
-          response.writeHead(STATUS_SERVER_ERROR).end();
-        }
-      });
-    });
+    const httpServer = createHttpServer(createRequestListener(options));
     httpServer.on("error", (error) => {
       options.logger.error({ err: error }, "HTTP server error");
       reject(error);
     });
-    if (options.sessionStore) {
-      const sweeper = setInterval(() => options.sessionStore?.sweep(), SESSION_SWEEP_INTERVAL_MS);
-      sweeper.unref?.();
-    }
+    const sweeper = options.sessionStore
+      ? setInterval(() => options.sessionStore?.sweep(), SESSION_SWEEP_INTERVAL_MS)
+      : undefined;
+    sweeper?.unref?.();
     httpServer.listen(options.port, options.host, () => {
       options.logger.info(
         `better-unraid-mcp ready (http transport on ${options.host}:${options.port}${MCP_PATH})`,
       );
-      resolve();
+      resolve(buildServerHandle({ httpServer, sweeper, dispatcher }));
     });
   });
 }

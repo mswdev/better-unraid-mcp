@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
@@ -13,11 +13,15 @@ import {
   VmStopDocument,
 } from "../../types/unraid/graphql.js";
 import {
+  type ConfirmationGateResult,
   confirmSchema,
   requireConfirmationInteractive,
   requireRiskAcknowledgementInteractive,
-} from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { requireService, VMS_UNAVAILABLE } from "../_shared/errors/require-service.js";
 import {
@@ -104,19 +108,23 @@ interface VmActionArgs {
 async function gateRefusal(
   args: VmActionArgs,
   channel?: ElicitationChannel | null,
-): Promise<CallToolResult | null> {
+  extra?: unknown,
+): Promise<ConfirmationGateResult | null> {
   const { action, vm } = args;
+  const context = { toolName: TOOL_NAME, args: { ...args }, extra };
   if (!UNGRACEFUL.has(action)) {
     return requireConfirmationInteractive({
       confirm: args.confirm,
       actionDescription: `${action} VM ${vm}`,
       channel,
+      context,
     });
   }
   return requireRiskAcknowledgementInteractive({
     flags: args,
     refusalMessage: `Refusing to ${action} VM ${vm}: this ungraceful action can corrupt the guest filesystem (like pulling the power). Re-call with "confirm": true and "acknowledge_risk": true to proceed. No changes were made.`,
     channel,
+    context,
   });
 }
 
@@ -197,9 +205,9 @@ export function createVmActionHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: VmActionArgs): Promise<CallToolResult> => {
+  return async (args: VmActionArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const { response_format, vm, action } = args;
-    const refusal = await gateRefusal(args, channel);
+    const refusal = await gateRefusal(args, channel, extra);
     if (refusal) {
       return refusal;
     }

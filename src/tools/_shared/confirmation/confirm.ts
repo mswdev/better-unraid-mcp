@@ -1,10 +1,17 @@
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { ElicitationChannel } from "./elicitation.js";
-import { toolError } from "./respond.js";
+import { toolError } from "../respond.js";
+import type {
+  ElicitationChannel,
+  ElicitationPrompt,
+  ToolConfirmationContext,
+} from "./elicitation.js";
 
 /** Refusal returned when a human explicitly declines an elicitation prompt. */
 const DECLINED_MESSAGE = "The user declined the confirmation prompt. No changes were made.";
+
+/** Combined return type of interactive confirmation gates. */
+export type ConfirmationGateResult = CallToolResult | InputRequiredResult;
 
 /**
  * The `confirm` input field shared by every gated tool, so an MCP client sees
@@ -74,6 +81,7 @@ export interface InteractiveConfirmationOptions {
   confirm?: boolean;
   actionDescription: string;
   channel?: ElicitationChannel | null;
+  context?: ToolConfirmationContext;
 }
 
 /** Options for the interactive tier-2 gate. */
@@ -81,45 +89,52 @@ export interface InteractiveRiskOptions {
   flags: RiskGateFlags;
   refusalMessage: string;
   channel?: ElicitationChannel | null;
+  context?: ToolConfirmationContext;
 }
 
-/** Asks the human through the channel; null = proceed, result = refuse, undefined = fall back. */
+/** Asks the human through the channel; null = proceed, gate result = suspend/refuse, undefined = fall back. */
 async function askHuman(
+  prompt: ElicitationPrompt,
   channel: ElicitationChannel | null | undefined,
-  message: string,
-  requireRisk: boolean,
-): Promise<CallToolResult | null | undefined> {
-  if (!channel?.isAvailable()) {
+): Promise<ConfirmationGateResult | null | undefined> {
+  if (!channel?.isAvailable(prompt.context?.extra)) {
     return undefined;
   }
-  const outcome = await channel.confirm({ message, requireRiskAcknowledgement: requireRisk });
+  const outcome = await channel.confirm(prompt);
   if (outcome === "accepted") {
     return null;
   }
   if (outcome === "declined") {
     return toolError(DECLINED_MESSAGE);
   }
-  return undefined;
+  if (outcome === "unavailable") {
+    return undefined;
+  }
+  return outcome;
 }
 
 /**
  * Interactive tier-1 gate: an explicit `confirm: true` argument passes; when
- * the client supports elicitation the human is prompted instead of refused;
- * otherwise this falls back to `requireConfirmation`'s refusal, byte for byte.
+ * the client supports form elicitation the human is prompted via `inputRequired`
+ * (or legacy `elicitation/create` shim); otherwise this falls back to
+ * `requireConfirmation`'s refusal, byte for byte.
  *
- * @param options - The confirm argument, action copy, and optional channel.
- * @returns `null` to proceed, or an error `CallToolResult` to return as-is.
+ * @param options - The confirm argument, action copy, channel, and tool context.
+ * @returns `null` to proceed, an `InputRequiredResult`, or an error `CallToolResult`.
  */
 export async function requireConfirmationInteractive(
   options: InteractiveConfirmationOptions,
-): Promise<CallToolResult | null> {
+): Promise<ConfirmationGateResult | null> {
   if (options.confirm === true) {
     return null;
   }
   const asked = await askHuman(
+    {
+      message: `Confirm: ${options.actionDescription}? This is a state-changing action.`,
+      requireRiskAcknowledgement: false,
+      context: options.context,
+    },
     options.channel,
-    `Confirm: ${options.actionDescription}? This is a state-changing action.`,
-    false,
   );
   if (asked !== undefined) {
     return asked;
@@ -129,20 +144,27 @@ export async function requireConfirmationInteractive(
 
 /**
  * Interactive tier-2 gate: both flags as arguments pass; when the client
- * supports elicitation the human answers a two-checkbox prompt carrying the
+ * supports form elicitation the human answers a two-checkbox prompt carrying the
  * blast-radius copy; otherwise this falls back to
  * `requireRiskAcknowledgement`'s refusal, byte for byte.
  *
- * @param options - The flags, blast-radius refusal copy, and optional channel.
- * @returns `null` to proceed, or an error `CallToolResult` to return as-is.
+ * @param options - The flags, blast-radius refusal copy, channel, and tool context.
+ * @returns `null` to proceed, an `InputRequiredResult`, or an error `CallToolResult`.
  */
 export async function requireRiskAcknowledgementInteractive(
   options: InteractiveRiskOptions,
-): Promise<CallToolResult | null> {
+): Promise<ConfirmationGateResult | null> {
   if (options.flags.confirm === true && options.flags.acknowledge_risk === true) {
     return null;
   }
-  const asked = await askHuman(options.channel, options.refusalMessage, true);
+  const asked = await askHuman(
+    {
+      message: options.refusalMessage,
+      requireRiskAcknowledgement: true,
+      context: options.context,
+    },
+    options.channel,
+  );
   if (asked !== undefined) {
     return asked;
   }

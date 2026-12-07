@@ -4,7 +4,7 @@ import type {
   ElicitationChannel,
   ElicitationOutcome,
   ElicitationPrompt,
-} from "../_shared/elicitation.js";
+} from "../_shared/confirmation/elicitation.js";
 import {
   captureToolConfig,
   firstText,

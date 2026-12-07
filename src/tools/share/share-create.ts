@@ -1,8 +1,15 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor } from "../../shell/executor.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { sshUnavailableError } from "../_shared/require-shell.js";
 import { toolError } from "../_shared/respond.js";
@@ -109,7 +116,7 @@ export function createShareCreateHandler(
   shell: ShellExecutor | null,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ShareWriteArgs): Promise<CallToolResult> => {
+  return async (args: ShareWriteArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!shell) {
       return sshUnavailableError();
     }
@@ -121,6 +128,7 @@ export function createShareCreateHandler(
       flags: args,
       refusalMessage: `Refusing to create share "${args.name}": this adds a user share (and its directory under /mnt/user) exactly as the web UI would. Re-call with "confirm": true and "acknowledge_risk": true to proceed. No changes were made.`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

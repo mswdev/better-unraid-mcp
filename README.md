@@ -205,7 +205,7 @@ Read-only tools never change anything. Destructive tools always require `confirm
 
 ### Speed and safety
 
-The SSH channel is one kept-alive connection: it connects lazily, sends keepalive probes, reconnects on its own, and closes after `UNRAID_SSH_IDLE_SECONDS` of idle time, so commands don't pay for a new handshake each time. GraphQL requests reuse a keep-alive HTTP agent and have a hard 30-second timeout, and idempotent queries get a small jittered retry on transient failures. The busiest reads (`system_metrics`, `array_status`, `docker_container_list`) come from a 5-second snapshot cache, and detailed output includes `data_age_ms` so you can see how fresh the data is. Long-running `shell_exec` and `docker_container_update` calls send MCP progress notifications when the client asks for them (stdio or session-mode HTTP).
+The SSH channel is one kept-alive connection: it connects lazily, sends keepalive probes, reconnects on its own, and closes after `UNRAID_SSH_IDLE_SECONDS` of idle time, so commands don't pay for a new handshake each time. GraphQL requests reuse a keep-alive HTTP agent and have a hard 30-second timeout, and idempotent queries get a small jittered retry on transient failures. The busiest reads (`system_metrics`, `array_status`, `docker_container_list`) come from a 5-second snapshot cache, and detailed output includes `data_age_ms` so you can see how fresh the data is. Long-running `shell_exec` and `docker_container_update` calls send MCP progress notifications when the client asks for them (stdio, stateless 2026-07-28 HTTP SSE, or session-mode HTTP).
 
 All tool output goes through secret redaction: your configured API key, SSH password, and bearer token, plus credential-shaped key/value pairs and JWTs, come back as `[redacted]`. A client-side rate limiter keeps request bursts inside the Unraid API's throttle, and oversized JSON results are truncated into an envelope that still parses with `JSON.parse`.
 
@@ -478,9 +478,9 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 
 | Feature | Details |
 | --- | --- |
-| Interactive confirmation (elicitation) | When your client supports MCP elicitation (over stdio or session-mode HTTP), gated tools show a real confirmation prompt instead of refusing; the riskiest actions show the warning with two checkboxes. The `confirm` and `acknowledge_risk` arguments still work everywhere and are the only option on stateless HTTP. Declining the prompt changes nothing on the server. |
+| Interactive confirmation (elicitation) | When your client declares form elicitation, gated tools show a confirmation prompt instead of refusing (tier-2 actions ask for two checkboxes with the blast-radius warning). On `2026-07-28` (STDIO and stateless HTTP) this uses `input_required` with a signed, single-use `requestState` bound to the tool and target arguments; on `2025-*` (STDIO or `MCP_HTTP_SESSIONS=true`) it uses `elicitation/create`. Clients without form elicitation (or stateless 2025 HTTP) fall back to `confirm` / `acknowledge_risk` arguments. |
 | Resources | `unraid://schema` (the vendored GraphQL SDL this package was built against), `unraid://health` (the system-health rollup as JSON), `unraid://doctor` (the connection self-test as JSON), and `unraid://live/history` (the last hour of recorded CPU, memory, and network history when `MCP_METRICS_HISTORY=true`, or a hint on how to turn it on). |
-| Live resources | Subscribe to `unraid://live/parity`, `unraid://live/docker-stats`, `unraid://live/metrics`, `unraid://live/ups`, `unraid://live/array`, and `unraid://live/notifications` for updates pushed over the Unraid API's WebSocket, or to `unraid://logs/{path}` to follow a log file. |
+| Live resources | Subscribe to `unraid://live/parity`, `unraid://live/docker-stats`, `unraid://live/metrics`, `unraid://live/ups`, `unraid://live/array`, and `unraid://live/notifications` for updates pushed over the Unraid API's WebSocket, or to `unraid://logs/{path}` to follow a log file — delivered via `subscriptions/listen` (`2026-07-28` STDIO and HTTP) or `resources/subscribe` (`2025-*` STDIO and `MCP_HTTP_SESSIONS=true`). |
 | Prompts | Four guided workflows: `triage-array-problem`, `find-resource-hog`, `safe-container-update` (takes an optional `container` argument), and `health-report`. |
 | Structured output | `system_health`, `system_metrics`, `array_status`, and `docker_container_list` declare typed `outputSchema` contracts (covering subsystems/severities, metrics/time, array capacity/parity/disk rows, container metadata, and `data_age_ms` where cached) and return `structuredContent` alongside the human-readable text in both response formats. |
 | Complete annotations | Every tool declares `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint`, and a registry test enforces it. |
@@ -507,7 +507,7 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | `UNRAID_SSH_PASSWORD` | no | | SSH password. Prefer `UNRAID_SSH_KEY_PATH` where you can. |
 | `UNRAID_SSH_KEY_PATH` | no | | Path to an SSH private key file (readable by the MCP server process). |
 | `UNRAID_SSH_IDLE_SECONDS` | no | `90` | Idle seconds before the persistent SSH connection closes (it reconnects when next needed). |
-| `MCP_HTTP_SESSIONS` | no | `false` | Set `true` for stateful HTTP sessions (SSE responses), which carry server-initiated messages: progress notifications, elicitation prompts, and live-resource updates. |
+| `MCP_HTTP_SESSIONS` | no | `false` | Set `true` to enable stateful HTTP sessions (`mcp-session-id`, `GET` SSE, `DELETE`) for 2025-era HTTP clients alongside stateless `2026-07-28`. |
 
 See [`.env.example`](.env.example) for a copy-paste template.
 
@@ -532,7 +532,7 @@ curl -X POST http://host:3000/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-By default the endpoint is stateless: each POST gets a complete JSON response, and server-initiated messages (progress notifications, elicitation prompts, live-resource updates) are unavailable. Set `MCP_HTTP_SESSIONS=true` for stateful streamable-HTTP sessions. The client initializes once, sends the returned `mcp-session-id` header on later requests, receives SSE responses that can carry server-initiated messages, and can end the session with a DELETE. Idle sessions expire after 5 minutes.
+By default the HTTP endpoint runs statelessly: `2026-07-28` clients negotiate via `server/discover` and get full support for in-band `input_required` confirmations, SSE progress notifications, and `subscriptions/listen` resource streams with no `mcp-session-id`, while 2025-era requests are handled statelessly per POST. Set `MCP_HTTP_SESSIONS=true` when 2025-era HTTP clients need stateful sessions (`mcp-session-id`, server-to-client `elicitation/create` / `resources/subscribe` over `GET` SSE, and `DELETE` teardown, with 5-minute idle expiry); stateless `2026-07-28` traffic continues to be served on the same `/mcp` endpoint without creating sessions.
 
 The server **refuses to start** in HTTP mode without `MCP_HTTP_BEARER_TOKEN`. To run an open endpoint on a trusted network on purpose, set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the server logs a warning at startup. Requests without a matching token get a 401, and the token comparison is constant-time.
 
