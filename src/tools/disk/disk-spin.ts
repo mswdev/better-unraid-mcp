@@ -1,8 +1,15 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor } from "../../shell/executor.js";
-import { confirmSchema, requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { sshUnavailableError } from "../_shared/require-shell.js";
 import { toolError, toolText } from "../_shared/respond.js";
@@ -87,7 +94,7 @@ export function createDiskSpinHandler(
   shell: ShellExecutor | null,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: DiskSpinArgs): Promise<CallToolResult> => {
+  return async (args: DiskSpinArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!shell) {
       return sshUnavailableError();
     }
@@ -100,6 +107,7 @@ export function createDiskSpinHandler(
       confirm: args.confirm,
       actionDescription: `spin ${args.action} ${target}`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

@@ -114,12 +114,25 @@ const LOG_QUERY =
 export interface LiveResourceDeps {
   feed: SubscriptionFeed;
   store: LiveSnapshotStore;
+  hub?: LiveResourceHub;
+  forwardModernNotifications?: boolean;
+  era?: "legacy" | "modern";
+}
+
+/** Listener notified with a resource URI whenever its live sample refreshes. */
+export type LiveUpdateListener = (uri: string) => void;
+
+interface HubEntry {
+  generation: number;
+  refs: number;
+  stop: () => void;
+  onErrors: Set<() => void>;
 }
 
 /** The honest not-yet envelope shared by every unfilled live resource. */
 const WAITING_ENVELOPE = {
   waiting: true,
-  hint: "No live sample yet — subscribe to this resource (stdio or session-mode HTTP); samples arrive over the WebSocket subscription.",
+  hint: "No live sample yet — subscribe to this resource (stdio or HTTP subscriptions/listen); samples arrive over the WebSocket subscription.",
 };
 
 /**
@@ -151,8 +164,12 @@ function resolveSubscriptions(uri: string): LiveSubscriptionSpec[] | null {
     return staticTopic.subscriptions;
   }
   if (uri.startsWith(LOGS_URI_PREFIX)) {
-    const path = decodeURIComponent(uri.slice(LOGS_URI_PREFIX.length));
-    return [{ topic: uri, query: LOG_QUERY, variables: { path } }];
+    try {
+      const path = decodeURIComponent(uri.slice(LOGS_URI_PREFIX.length));
+      return [{ topic: uri, query: LOG_QUERY, variables: { path } }];
+    } catch {
+      return null;
+    }
   }
   return null;
 }
@@ -190,22 +207,216 @@ function registerReadables(server: McpServer, store: LiveSnapshotStore): void {
 }
 
 /**
+ * Ref-counts upstream `SubscriptionFeed` subscriptions per resource URI and fans
+ * sample updates out to legacy per-connection subscribers, modern HTTP
+ * `ServerEventBus` streams, and modern STDIO `StdioListenRouter` listeners.
+ */
+export class LiveResourceHub {
+  private readonly feed: SubscriptionFeed;
+  private readonly store: LiveSnapshotStore;
+  private readonly entries = new Map<string, HubEntry>();
+  private readonly listeners = new Set<LiveUpdateListener>();
+  private nextGeneration = 0;
+
+  /** Creates a hub backed by one shared upstream feed and snapshot store. */
+  constructor(deps: { feed: SubscriptionFeed; store: LiveSnapshotStore }) {
+    this.feed = deps.feed;
+    this.store = deps.store;
+  }
+
+  /**
+   * Registers an update listener called whenever any live topic sample updates.
+   *
+   * @param listener - Callback receiving the updated resource URI.
+   * @returns Idempotent unsubscribe callback.
+   */
+  onUpdate(listener: LiveUpdateListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Returns true when `uri` resolves to a subscribable live or log resource.
+   *
+   * @param uri - Candidate resource URI to validate.
+   * @returns `true` if `uri` maps to one or more upstream subscriptions.
+   */
+  isSupportedUri(uri: string): boolean {
+    return resolveSubscriptions(uri) !== null;
+  }
+
+  /**
+   * Acquires one reference to the upstream subscription for `uri` if valid,
+   * returning a release callback (or a no-op for unsupported/malformed URIs).
+   *
+   * @param uri - Requested resource URI.
+   * @returns Idempotent release handle.
+   */
+  acquireIfSupported(uri: string): () => void {
+    if (!this.isSupportedUri(uri)) {
+      return () => {};
+    }
+    return this.acquire(uri);
+  }
+
+  /**
+   * Acquires a reference to the upstream subscription for `uri`.
+   *
+   * @param uri - Subscribable resource URI.
+   * @param onError - Optional callback invoked if the upstream subscription errors.
+   * @returns Idempotent release handle that decrements the reference count.
+   * @throws Error when `uri` does not support subscriptions.
+   */
+  acquire(uri: string, onError?: () => void): () => void {
+    const existing = this.entries.get(uri);
+    if (existing) {
+      existing.refs += 1;
+      if (onError) {
+        existing.onErrors.add(onError);
+      }
+      return this.releaseHandle({ uri, generation: existing.generation, onError });
+    }
+    const specs = resolveSubscriptions(uri);
+    if (!specs) {
+      throw new Error(`Resource ${uri} does not support subscriptions`);
+    }
+    this.nextGeneration += 1;
+    const generation = this.nextGeneration;
+    const entry = this.startEntry(uri, specs, generation);
+    if (onError) {
+      entry.onErrors.add(onError);
+    }
+    this.entries.set(uri, entry);
+    return this.releaseHandle({ uri, generation, onError });
+  }
+
+  private startEntry(uri: string, specs: LiveSubscriptionSpec[], generation: number): HubEntry {
+    const stops: Array<() => void> = [];
+    const entry: HubEntry = {
+      generation,
+      refs: 1,
+      onErrors: new Set(),
+      stop: () => {
+        for (const stop of stops) {
+          stop();
+        }
+      },
+    };
+    for (const spec of specs) {
+      stops.push(this.subscribeSpec(uri, spec, generation));
+    }
+    return entry;
+  }
+
+  private subscribeSpec(uri: string, spec: LiveSubscriptionSpec, generation: number): () => void {
+    return this.feed.subscribe(spec.query, spec.variables, {
+      onData: (data) => {
+        this.recordAndNotify(uri, spec.topic, data);
+      },
+      onError: () => {
+        this.dropEntryIfCurrent(uri, generation, true);
+      },
+    });
+  }
+
+  private recordAndNotify(uri: string, topic: string, data: unknown): void {
+    this.store.set(topic, reduceSample(topic, this.store.get(topic)?.data, data));
+    for (const listener of this.listeners) {
+      listener(uri);
+    }
+  }
+
+  private dropEntryIfCurrent(uri: string, generation: number, fromError = false): void {
+    const current = this.entries.get(uri);
+    if (!current || current.generation !== generation) {
+      return;
+    }
+    this.entries.delete(uri);
+    current.stop();
+    if (fromError) {
+      for (const notifyError of current.onErrors) {
+        notifyError();
+      }
+    }
+  }
+
+  private releaseHandle(input: {
+    uri: string;
+    generation: number;
+    onError?: () => void;
+  }): () => void {
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      const current = this.entries.get(input.uri);
+      if (!current || current.generation !== input.generation) {
+        return;
+      }
+      if (input.onError) {
+        current.onErrors.delete(input.onError);
+      }
+      current.refs -= 1;
+      if (current.refs <= 0) {
+        this.dropEntryIfCurrent(input.uri, input.generation);
+      }
+    };
+  }
+}
+
+/**
  * Registers subscribable live resources: parity progress, docker stats,
  * system metrics (CPU + memory + network + temperature), UPS, array state,
  * notifications, and log follow — fed by the graphql-ws subscription
- * client, with `notifications/resources/updated` on every sample. Updates
- * reach stdio and session-mode HTTP clients (stateless HTTP drops them).
+ * client, with `notifications/resources/updated` on every sample across
+ * modern `subscriptions/listen` (STDIO & HTTP) and legacy `resources/subscribe`.
  *
  * @param server - The MCP server to register on.
- * @param deps - The subscription feed and live sample store.
- * @returns Nothing; registers resources and request handlers as a side effect.
+ * @param deps - The subscription feed, snapshot store, and optional shared hub.
+ * @returns Nothing; registers resources and subscription handlers as a side effect.
  */
 export function registerLiveResources(server: McpServer, deps: LiveResourceDeps): void {
   registerReadables(server, deps.store);
   server.server.registerCapabilities({ resources: { subscribe: true, listChanged: true } });
+  const hub = deps.hub ?? new LiveResourceHub(deps);
+  if (deps.era === "modern") {
+    registerModernSink(server, hub, deps.forwardModernNotifications === true);
+    return;
+  }
+  registerLegacySubscriptions(server, hub);
+}
+
+function registerModernSink(server: McpServer, hub: LiveResourceHub, forward: boolean): void {
+  if (!forward) {
+    return;
+  }
+  const unsubscribe = hub.onUpdate((uri) => {
+    void server.server.sendResourceUpdated({ uri }).catch(() => {});
+  });
+  installTeardown(server, () => {
+    unsubscribe();
+  });
+}
+
+function registerLegacySubscriptions(server: McpServer, hub: LiveResourceHub): void {
   const active = new Map<string, () => void>();
+  const unsubscribe = hub.onUpdate((uri) => {
+    if (active.has(uri)) {
+      void server.server.sendResourceUpdated({ uri }).catch(() => {});
+    }
+  });
   server.server.setRequestHandler("resources/subscribe", async (request) => {
-    startLiveSubscription({ server, deps, active, uri: request.params.uri });
+    const uri = request.params.uri;
+    if (!active.has(uri)) {
+      active.set(
+        uri,
+        hub.acquire(uri, () => active.delete(uri)),
+      );
+    }
     return {};
   });
   server.server.setRequestHandler("resources/unsubscribe", async (request) => {
@@ -213,64 +424,21 @@ export function registerLiveResources(server: McpServer, deps: LiveResourceDeps)
     active.delete(request.params.uri);
     return {};
   });
-  installTeardown(server, active);
-}
-
-/**
- * Stops every upstream subscription when this server's transport closes
- * (stateless response teardown, session DELETE, or idle expiry) — without
- * this, each recycled session would leak its WebSocket subscriptions on the
- * process-lifetime shared feed forever.
- */
-function installTeardown(server: McpServer, active: Map<string, () => void>): void {
-  const previousOnClose = server.server.onclose;
-  server.server.onclose = () => {
-    for (const stop of active.values()) {
-      stop();
+  installTeardown(server, () => {
+    unsubscribe();
+    for (const release of active.values()) {
+      release();
     }
     active.clear();
-    previousOnClose?.();
-  };
+  });
 }
 
-/** Starts (idempotently) every feed subscription behind one resource URI. */
-function startLiveSubscription(input: {
-  server: McpServer;
-  deps: LiveResourceDeps;
-  active: Map<string, () => void>;
-  uri: string;
-}): void {
-  const { server, deps, active, uri } = input;
-  if (active.has(uri)) {
-    return;
-  }
-  const specs = resolveSubscriptions(uri);
-  if (!specs) {
-    throw new Error(`Resource ${uri} does not support subscriptions`);
-  }
-  const stops = specs.map((spec) =>
-    deps.feed.subscribe(spec.query, spec.variables, {
-      onData: (data) => {
-        deps.store.set(
-          spec.topic,
-          reduceSample(spec.topic, deps.store.get(spec.topic)?.data, data),
-        );
-        void server.server.sendResourceUpdated({ uri }).catch(() => {});
-      },
-      onError: () => {
-        // A dead subscription must not block revival: drop the active entry
-        // (stopping any surviving siblings) so the next subscribe restarts.
-        const stop = active.get(uri);
-        active.delete(uri);
-        stop?.();
-      },
-    }),
-  );
-  active.set(uri, () => {
-    for (const stop of stops) {
-      stop();
-    }
-  });
+function installTeardown(server: McpServer, cleanup: () => void): void {
+  const previousOnClose = server.server.onclose;
+  server.server.onclose = () => {
+    cleanup();
+    previousOnClose?.();
+  };
 }
 
 /**

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LiveSnapshotStore } from "../graphql/live-store.js";
 import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
-import { registerLiveResources } from "./live-resources.js";
+import { LiveResourceHub, registerLiveResources } from "./live-resources.js";
 
 interface RecordedFeedSub {
   query: string;
@@ -286,5 +286,112 @@ describe("live resource reads", () => {
     await Promise.resolve();
 
     expect(attempted).toEqual(["unraid://live/ups"]);
+  });
+});
+
+describe("LiveResourceHub and modern era wiring", () => {
+  it("ref-counts shared upstream subscriptions, handles idempotent/stale releases, and filters per-server", async () => {
+    const { feed, subs, stopped } = fakeFeed();
+    const store = new LiveSnapshotStore(() => 1_000);
+    const hub = new LiveResourceHub({ feed, store });
+    const events: string[] = [];
+    const offListener = hub.onUpdate((uri) => events.push(uri));
+
+    const noopRelease = hub.acquireIfSupported("unraid://unknown");
+    noopRelease();
+    const malformedLogRelease = hub.acquireIfSupported("unraid://logs/%E0%A4%A");
+    malformedLogRelease();
+
+    const releaseFirst = hub.acquireIfSupported("unraid://live/array");
+    const releaseSecond = hub.acquire("unraid://live/array");
+    expect(subs).toHaveLength(1);
+
+    subs[0].handlers.onData({ arrayState: "STARTED" });
+    expect(events).toEqual(["unraid://live/array"]);
+
+    releaseFirst();
+    releaseFirst();
+    expect(stopped).toEqual([]);
+
+    releaseSecond();
+    expect(stopped).toEqual([0]);
+    offListener();
+  });
+
+  it("ignores stale releases after upstream error and notifies secondary error hooks", () => {
+    const { feed, subs, stopped } = fakeFeed();
+    const store = new LiveSnapshotStore(() => 1_000);
+    const hub = new LiveResourceHub({ feed, store });
+    const dropped: string[] = [];
+
+    const staleRelease = hub.acquire("unraid://live/ups", () => dropped.push("first"));
+    const secondRelease = hub.acquire("unraid://live/ups", () => dropped.push("second"));
+    secondRelease();
+
+    subs[0].handlers.onError?.(new Error("socket reset"));
+    subs[0].handlers.onError?.(new Error("duplicate error"));
+    expect(dropped).toEqual(["first"]);
+    expect(stopped).toEqual([0]);
+
+    const freshRelease = hub.acquire("unraid://live/ups");
+    staleRelease();
+    expect(stopped).toEqual([0]);
+    freshRelease();
+    expect(stopped).toEqual([0, 1]);
+  });
+
+  it("wires modern resources with optional STDIO forwarding and filters legacy updates by server", async () => {
+    const { feed, subs } = fakeFeed();
+    const store = new LiveSnapshotStore(() => 1_000);
+    const hub = new LiveResourceHub({ feed, store });
+
+    const httpServer = fakeMcpServer();
+    registerLiveResources(httpServer.server, {
+      feed,
+      store,
+      hub,
+      era: "modern",
+      forwardModernNotifications: false,
+    });
+    expect(httpServer.handlers.size).toBe(0);
+
+    const stdioServer = fakeMcpServer();
+    registerLiveResources(stdioServer.server, {
+      feed,
+      store,
+      hub,
+      era: "modern",
+      forwardModernNotifications: true,
+    });
+    const failingStdio = stdioServer.server.server as unknown as {
+      sendResourceUpdated: (params: { uri: string }) => Promise<void>;
+    };
+    const originalSend = failingStdio.sendResourceUpdated;
+
+    const legacyA = fakeMcpServer();
+    const legacyB = fakeMcpServer();
+    registerLiveResources(legacyA.server, { feed, store, hub });
+    registerLiveResources(legacyB.server, { feed, store, hub });
+
+    const subA = legacyA.handlers.get("resources/subscribe");
+    const subB = legacyB.handlers.get("resources/subscribe");
+    await subA?.({ params: { uri: "unraid://live/array" } });
+    await subB?.({ params: { uri: "unraid://live/ups" } });
+
+    subs[0].handlers.onData({ arrayState: "STARTED" });
+    expect(legacyA.updated).toEqual(["unraid://live/array"]);
+    expect(legacyB.updated).toEqual([]);
+    expect(stdioServer.updated).toEqual(["unraid://live/array"]);
+
+    failingStdio.sendResourceUpdated = async () => {
+      throw new Error("stdio closed");
+    };
+    subs[0].handlers.onData({ arrayState: "STOPPED" });
+    await Promise.resolve();
+    failingStdio.sendResourceUpdated = originalSend;
+
+    stdioServer.server.server.onclose?.();
+    legacyA.server.server.onclose?.();
+    legacyB.server.server.onclose?.();
   });
 });

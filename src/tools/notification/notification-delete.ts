@@ -1,12 +1,19 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
   DeleteArchivedNotificationsDocument,
   DeleteNotificationDocument,
 } from "../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import {
   formatResponse,
@@ -89,11 +96,12 @@ export function createNotificationDeleteHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: DeleteArgs): Promise<CallToolResult> => {
+  return async (args: DeleteArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const refusal = await requireConfirmationInteractive({
       confirm: args.confirm,
       actionDescription: `delete notifications (${args.scope})`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

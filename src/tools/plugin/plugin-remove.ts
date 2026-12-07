@@ -1,8 +1,14 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import { PluginRemoveDocument } from "../../types/unraid/graphql.js";
-import { requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { formatResponse, toolError } from "../_shared/respond.js";
 import {
@@ -33,7 +39,7 @@ export function createPluginRemoveHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (input: PluginNamesInput): Promise<CallToolResult> => {
+  return async (input: PluginNamesInput, extra?: unknown): Promise<ConfirmationGateResult> => {
     const invalid = firstInvalidName(input.names);
     if (invalid !== null) {
       return toolError(buildInvalidNameError("remove", invalid));
@@ -42,6 +48,7 @@ export function createPluginRemoveHandler(
       confirm: input.confirm,
       actionDescription: `remove plugin(s) ${input.names.join(", ")}`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...input }, extra },
     });
     if (refusal) {
       return refusal;

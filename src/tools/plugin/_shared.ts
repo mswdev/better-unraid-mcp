@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { confirmSchema } from "../_shared/confirm.js";
+import { confirmSchema } from "../_shared/confirmation/confirm.js";
 import { type ResponseFormat, responseFormatSchema } from "../_shared/respond.js";
 
 /**

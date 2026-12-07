@@ -54,6 +54,28 @@ export function parseSingleOperation(source: string): ParsedOperation {
 }
 
 /**
+ * Collects the top-level selection field names across operation definitions so
+ * confirmation prompts identify what a raw GraphQL operation targets.
+ *
+ * @param document - The parsed operation document to inspect.
+ * @returns Top-level field names declared in operations.
+ */
+export function summarizeRootFields(document: DocumentNode): string[] {
+  const fields: string[] = [];
+  for (const definition of document.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) {
+      continue;
+    }
+    for (const selection of definition.selectionSet.selections) {
+      if (selection.kind === Kind.FIELD) {
+        fields.push(selection.name.value);
+      }
+    }
+  }
+  return fields;
+}
+
+/**
  * Collects the high-risk field names a document selects (at any depth), so
  * the mutation tool can demand acknowledge_risk before running them.
  *

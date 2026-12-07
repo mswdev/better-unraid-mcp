@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../../graphql/client.js";
 import {
@@ -8,8 +8,15 @@ import {
   DockerStopDocument,
   DockerUnpauseDocument,
 } from "../../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../../_shared/errors/error-message.js";
 import {
   formatResponse,
@@ -72,6 +79,13 @@ async function runAction(
   }
 }
 
+interface DockerContainerActionInput {
+  response_format: ResponseFormat;
+  id: string;
+  action: ContainerAction;
+  confirm?: boolean;
+}
+
 /**
  * Creates the `docker_container_action` handler bound to a GraphQL executor.
  *
@@ -83,21 +97,16 @@ export function createDockerContainerActionHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async ({
-    response_format,
-    id,
-    action,
-    confirm,
-  }: {
-    response_format: ResponseFormat;
-    id: string;
-    action: ContainerAction;
-    confirm?: boolean;
-  }): Promise<CallToolResult> => {
+  return async (
+    args: DockerContainerActionInput,
+    extra?: unknown,
+  ): Promise<ConfirmationGateResult> => {
+    const { response_format, id, action, confirm } = args;
     const refusal = await requireConfirmationInteractive({
       confirm,
       actionDescription: `${action} container ${id}`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

@@ -1,0 +1,489 @@
+import { createServer, type Server as HttpServer } from "node:http";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { Logger } from "pino";
+import { describe, expect, it } from "vitest";
+import type { GraphQLExecutor } from "../graphql/client.js";
+import { LiveSnapshotStore } from "../graphql/live-store.js";
+import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
+import { LiveResourceHub } from "../resources/live-resources.js";
+import { buildServer } from "../server.js";
+import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
+import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
+import { startHttp } from "./http.js";
+import { SessionStore } from "./http-sessions.js";
+
+const noopLogger = {
+  info() {},
+  warn() {},
+  error() {},
+} as unknown as Logger;
+
+function fakeFeed() {
+  const subs: Array<{
+    query: string;
+    variables?: Record<string, unknown>;
+    handlers: FeedHandlers;
+    stopped: boolean;
+  }> = [];
+  const feed = {
+    subscribe: (
+      query: string,
+      variables: Record<string, unknown> | undefined,
+      handlers: FeedHandlers,
+    ) => {
+      const entry = { query, variables, handlers, stopped: false };
+      subs.push(entry);
+      return () => {
+        entry.stopped = true;
+      };
+    },
+    dispose: () => {},
+  } as unknown as SubscriptionFeed;
+  return { feed, subs };
+}
+
+function fakeGraphql(): { client: GraphQLExecutor; calls: Array<{ variables: unknown }> } {
+  const calls: Array<{ variables: unknown }> = [];
+  const client: GraphQLExecutor = {
+    execute: async (_doc, variables) => {
+      calls.push({ variables });
+      return {
+        docker: {
+          start: { id: "plex", names: ["/plex"], state: "RUNNING", status: "Up" },
+        },
+        array: {
+          setState: { state: "STOPPED" },
+        },
+      } as never;
+    },
+  };
+  return { client, calls };
+}
+
+async function startRealHttpHarness(
+  options: { sessions?: boolean; allowedHosts?: string[]; bearerToken?: string } = {},
+) {
+  const { feed, subs } = fakeFeed();
+  const { client, calls } = fakeGraphql();
+  const liveStore = new LiveSnapshotStore(() => 1_000);
+  const liveHub = new LiveResourceHub({ feed, store: liveStore });
+  const requestStateStore = new RequestStateStore({
+    key: "0123456789abcdef0123456789abcdef",
+  });
+
+  const makeRegistry = (era?: "legacy" | "modern") => ({
+    client,
+    shell: null,
+    readOnly: false,
+    schemaApiVersion: "4.37.0",
+    history: null,
+    feed,
+    liveStore,
+    liveHub,
+    requestStateStore,
+    era,
+    forwardModernNotifications: false,
+  });
+
+  const sessionStore = options.sessions
+    ? new SessionStore({
+        buildServer: () => buildServer(makeRegistry("legacy")),
+        logger: noopLogger,
+      })
+    : undefined;
+
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(
+    {
+      buildServer: (ctx) => buildServer(makeRegistry(ctx?.era)),
+      port: 0,
+      host: "127.0.0.1",
+      allowedHosts: options.allowedHosts,
+      bearerToken: options.bearerToken,
+      sessionStore,
+      liveHub,
+      logger: noopLogger,
+    },
+    (listener) => {
+      nodeServer = createServer(listener);
+      return nodeServer;
+    },
+  );
+  const address = nodeServer?.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Expected TCP server address");
+  }
+  const port = address.port;
+  return {
+    baseUrl: new URL(`http://127.0.0.1:${port}/mcp`),
+    subs,
+    calls,
+    liveStore,
+    sessionStore,
+    close: handle.close,
+  };
+}
+
+function modernHeaders(extra: Record<string, string> = {}) {
+  return {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    "mcp-protocol-version": "2026-07-28",
+    ...extra,
+  };
+}
+
+function modernMeta(capabilities: Record<string, unknown> = {}) {
+  return {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": capabilities,
+    "io.modelcontextprotocol/clientInfo": { name: "wire-client", version: "1.0.0" },
+  };
+}
+
+describe("HTTP 2026-07-28 protocol integration", () => {
+  it("negotiates 2026-07-28 in auto & pinned modes and serves stateless discovery, tools, resources, prompts", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      const autoClient = new Client(
+        { name: "auto-client", version: "1.0.0" },
+        { versionNegotiation: { mode: "auto" } },
+      );
+      const autoTransport = new StreamableHTTPClientTransport(server.baseUrl);
+      await autoClient.connect(autoTransport);
+      try {
+        expect(autoTransport.sessionId).toBeUndefined();
+        expect(autoClient.getServerCapabilities()?.resources?.subscribe).toBe(true);
+        const tools = await autoClient.listTools();
+        const resources = await autoClient.listResources();
+        const prompts = await autoClient.listPrompts();
+        expect(tools.tools.some((t) => t.name === "docker_container_action")).toBe(true);
+        expect(resources.resources.some((r) => r.uri === "unraid://live/array")).toBe(true);
+        expect(prompts.prompts.length).toBeGreaterThan(0);
+      } finally {
+        await autoClient.close();
+      }
+
+      const pinnedClient = new Client(
+        { name: "pinned-client", version: "1.0.0" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      );
+      const pinnedTransport = new StreamableHTTPClientTransport(server.baseUrl);
+      await pinnedClient.connect(pinnedTransport);
+      try {
+        expect(pinnedTransport.sessionId).toBeUndefined();
+        expect(pinnedClient.getServerVersion()?.name).toBe("better-unraid-mcp");
+      } finally {
+        await pinnedClient.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("enforces _meta, header/body matching, Host allow-list, bearer auth, and 413 body limit on raw HTTP", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["127.0.0.1"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      // Missing bearer -> 401
+      const unauth = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ "mcp-method": "server/discover" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: {} }),
+      });
+      expect(unauth.status).toBe(401);
+
+      const authHeader = { authorization: "Bearer top-secret-token" };
+      // Valid discover -> no mcp-session-id + _meta.serverInfo present
+      const discoverRes = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ ...authHeader, "mcp-method": "server/discover" }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "server/discover",
+          params: { _meta: modernMeta() },
+        }),
+      });
+      expect(discoverRes.status).toBe(200);
+      expect(discoverRes.headers.get("mcp-session-id")).toBeNull();
+      const discoverJson = (await discoverRes.json()) as {
+        result: { _meta?: Record<string, unknown> };
+      };
+      expect(discoverJson.result._meta?.["io.modelcontextprotocol/serverInfo"]).toBeDefined();
+
+      // Missing _meta -> -32602
+      const badMeta = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ ...authHeader, "mcp-method": "tools/list" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }),
+      });
+      expect(badMeta.status).toBe(400);
+      expect(((await badMeta.json()) as { error: { code: number } }).error.code).toBe(-32602);
+
+      // Method header mismatch -> -32020
+      const mismatch = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ ...authHeader, "mcp-method": "prompts/list" }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/list",
+          params: { _meta: modernMeta() },
+        }),
+      });
+      expect(mismatch.status).toBe(400);
+      expect(((await mismatch.json()) as { error: { code: number } }).error.code).toBe(-32020);
+
+      // Unsupported protocol version
+      const badVer = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({
+          ...authHeader,
+          "mcp-protocol-version": "2099-01-01",
+          "mcp-method": "server/discover",
+        }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "server/discover",
+          params: {
+            _meta: {
+              ...modernMeta(),
+              "io.modelcontextprotocol/protocolVersion": "2099-01-01",
+            },
+          },
+        }),
+      });
+      expect(badVer.status).toBe(400);
+
+      // Oversized body -> 413
+      const huge = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ ...authHeader, "mcp-method": "tools/list" }),
+        body: "x".repeat(1_050_000),
+      });
+      expect(huge.status).toBe(413);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("handles 2026-07-28 input_required accept, decline, fallback without capability, and requestState tamper/replay/target binding", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      // 1. Auto-fulfill accept (tier-1 & tier-2)
+      let nextDecision: {
+        action: "accept" | "decline" | "cancel";
+        content?: Record<string, boolean>;
+      } = {
+        action: "accept",
+        content: { confirm: true },
+      };
+      const elicitingClient = new Client(
+        { name: "elicit-client", version: "1.0.0" },
+        { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: "auto" } },
+      );
+      elicitingClient.setRequestHandler("elicitation/create", () => nextDecision);
+      await elicitingClient.connect(new StreamableHTTPClientTransport(server.baseUrl));
+      try {
+        const res = await elicitingClient.callTool({
+          name: "docker_container_action",
+          arguments: { id: "plex", action: "start" },
+        });
+        expect(res.isError).toBeUndefined();
+        expect(server.calls).toHaveLength(1);
+
+        nextDecision = { action: "decline" };
+        const declined = await elicitingClient.callTool({
+          name: "docker_container_action",
+          arguments: { id: "plex", action: "stop" },
+        });
+        expect(declined.isError).toBe(true);
+        expect(server.calls).toHaveLength(1);
+      } finally {
+        await elicitingClient.close();
+      }
+
+      // 2. Client WITHOUT form elicitation capability -> clean argument-mode refusal copy (no -32021)
+      const nonEliciting = new Client(
+        { name: "plain-client", version: "1.0.0" },
+        { capabilities: { elicitation: { url: {} } }, versionNegotiation: { mode: "auto" } },
+      );
+      await nonEliciting.connect(new StreamableHTTPClientTransport(server.baseUrl));
+      try {
+        const fallback = await nonEliciting.callTool({
+          name: "array_action",
+          arguments: { action: "stop" },
+        });
+        expect(fallback.isError).toBe(true);
+        expect(JSON.stringify(fallback.content)).toContain("acknowledge_risk");
+      } finally {
+        await nonEliciting.close();
+      }
+
+      // 3. Raw wire security checks: mint requestState via round 1 call
+      const callRound = async (id: number, bodyParams: Record<string, unknown>) => {
+        const toolName = String(bodyParams.name ?? "");
+        const resp = await fetch(server.baseUrl, {
+          method: "POST",
+          headers: modernHeaders({ "mcp-method": "tools/call", "mcp-name": toolName }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { _meta: modernMeta({ elicitation: { form: {} } }), ...bodyParams },
+          }),
+        });
+        return { status: resp.status, body: (await resp.json()) as Record<string, unknown> };
+      };
+
+      const round1 = await callRound(10, {
+        name: "docker_container_action",
+        arguments: { id: "plex", action: "start" },
+      });
+      expect(round1.body.error).toBeUndefined();
+      const r1Result = round1.body.result as {
+        inputRequests?: Record<string, unknown>;
+        requestState: string;
+      };
+      expect(r1Result.inputRequests?.confirm).toBeDefined();
+      expect(r1Result.requestState).toEqual(expect.any(String));
+      const validState = r1Result.requestState;
+
+      // 3a. Forged inputResponses WITHOUT requestState -> refused, 0 mutations
+      const forged = await callRound(11, {
+        name: "docker_container_action",
+        arguments: { id: "plex", action: "start" },
+        inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+      });
+      expect((forged.body.result as { isError?: boolean }).isError).toBe(true);
+      expect(server.calls).toHaveLength(1);
+
+      // 3b. Tampered requestState -> -32602 Invalid or expired requestState
+      const macIdx = validState.lastIndexOf(".") + 1;
+      const flipped = validState[macIdx] === "A" ? "B" : "A";
+      const tampered = await callRound(12, {
+        name: "docker_container_action",
+        arguments: { id: "plex", action: "start" },
+        requestState: `${validState.slice(0, macIdx)}${flipped}${validState.slice(macIdx + 1)}`,
+        inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+      });
+      expect((tampered.body.error as { code: number }).code).toBe(-32602);
+      expect(server.calls).toHaveLength(1);
+
+      // 3c. Cross-target replay of unused validState -> refused AND consumes nonce
+      const wrongTarget = await callRound(13, {
+        name: "docker_container_action",
+        arguments: { id: "postgres", action: "start" },
+        requestState: validState,
+        inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+      });
+      expect((wrongTarget.body.result as { isError?: boolean }).isError).toBe(true);
+      expect(server.calls).toHaveLength(1);
+
+      // 3d. Replaying that burned validState on its real target -> -32602
+      const replay = await callRound(14, {
+        name: "docker_container_action",
+        arguments: { id: "plex", action: "start" },
+        requestState: validState,
+        inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+      });
+      expect((replay.body.error as { code: number }).code).toBe(-32602);
+      expect(server.calls).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("streams subscriptions/listen updates over stateless HTTP with filtering, redaction, and clean teardown", async () => {
+    registerSecretValues(["super-secret-http-token"]);
+    const server = await startRealHttpHarness();
+    try {
+      const client = new Client(
+        { name: "listen-client", version: "1.0.0" },
+        { versionNegotiation: { mode: "auto" } },
+      );
+      const updates: string[] = [];
+      client.setNotificationHandler("notifications/resources/updated", (note) => {
+        updates.push(note.params.uri);
+      });
+      await client.connect(new StreamableHTTPClientTransport(server.baseUrl));
+      try {
+        const subscription = await client.listen({
+          resourceSubscriptions: ["unraid://live/array", "unraid://live/ups"],
+        });
+        expect(server.subs).toHaveLength(2);
+        expect(server.subs.every((s) => !s.stopped)).toBe(true);
+
+        server.subs[0].handlers.onData({ arrayState: "super-secret-http-token" });
+        await new Promise((r) => setTimeout(r, 25));
+        expect(updates).toEqual(["unraid://live/array"]);
+
+        const read = await client.readResource({ uri: "unraid://live/array" });
+        const text = (read.contents[0] as { text: string }).text;
+        expect(text).toContain("[redacted]");
+        expect(text).not.toContain("super-secret-http-token");
+
+        await subscription.close();
+        await new Promise((r) => setTimeout(r, 25));
+        expect(server.subs.every((s) => s.stopped)).toBe(true);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      clearSecretValues();
+      await server.close();
+    }
+  });
+
+  it("serves both stateful legacy sessions and stateless modern clients concurrently when MCP_HTTP_SESSIONS=true", async () => {
+    const server = await startRealHttpHarness({ sessions: true });
+    try {
+      // Legacy client (default versionNegotiation -> initialize + mcp-session-id + elicitation/create push)
+      const legacyClient = new Client(
+        { name: "legacy-client", version: "1.0.0" },
+        { capabilities: { elicitation: {} } },
+      );
+      legacyClient.setRequestHandler("elicitation/create", () => ({
+        action: "accept",
+        content: { confirm: true },
+      }));
+      const legacyTransport = new StreamableHTTPClientTransport(server.baseUrl);
+      await legacyClient.connect(legacyTransport);
+      try {
+        expect(legacyTransport.sessionId).toBeDefined();
+        expect(server.sessionStore?.size()).toBe(1);
+
+        // Concurrent modern client on same endpoint does NOT create a session entry
+        const modernClient = new Client(
+          { name: "modern-client", version: "1.0.0" },
+          { versionNegotiation: { mode: "auto" } },
+        );
+        const modernTransport = new StreamableHTTPClientTransport(server.baseUrl);
+        await modernClient.connect(modernTransport);
+        try {
+          expect(modernTransport.sessionId).toBeUndefined();
+          expect(server.sessionStore?.size()).toBe(1);
+        } finally {
+          await modernClient.close();
+        }
+
+        // Legacy interactive confirmation shim runs elicitation/create over session SSE
+        const res = await legacyClient.callTool({
+          name: "docker_container_action",
+          arguments: { id: "plex", action: "start" },
+        });
+        expect(res.isError).toBeUndefined();
+        expect(server.calls).toHaveLength(1);
+      } finally {
+        await legacyTransport.terminateSession().catch(() => {});
+        await legacyClient.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+});

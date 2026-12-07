@@ -2,11 +2,15 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
+  type ConfirmationGateResult,
   confirmSchema,
   requireConfirmationInteractive,
   requireRiskAcknowledgementInteractive,
-} from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { toolError, toolText } from "../_shared/respond.js";
 import {
@@ -15,6 +19,7 @@ import {
   type ParsedOperation,
   parseSingleOperation,
   renderJsonResult,
+  summarizeRootFields,
   validateAgainstSchema,
   validationFailure,
 } from "./_shared.js";
@@ -91,33 +96,41 @@ function prepareMutation(input: GraphqlMutationInput): PreparedMutation {
   return { parsed, riskyFields: findRiskyFields(parsed.document) };
 }
 
+/** One confirmation gate request pairing raw args with the extra MCP context. */
+interface GateRequest {
+  input: GraphqlMutationInput;
+  prepared: Extract<PreparedMutation, { parsed: ParsedOperation }>;
+  channel?: ElicitationChannel | null;
+  extra?: unknown;
+}
+
 /**
  * Two-tier gate, matching the dedicated tier-2 tools. A mutation selecting a
  * risky field needs both `confirm` and `acknowledge_risk` (one combined
  * refusal, or one two-checkbox prompt under elicitation); any other mutation
  * needs `confirm` alone. The tiers are exclusive, so the human is asked once.
  *
- * @param input - The tool input carrying both gate flags.
- * @param riskyFields - The risky field names the document selects; empty when benign.
- * @param channel - The elicitation channel, when the client can prompt the human.
- * @returns `null` to proceed, or a refusal `CallToolResult` to return as-is.
+ * @param request - Paired tool input, parsed mutation, optional channel, and MCP context.
+ * @returns `null` to proceed, or a suspension/refusal result to return as-is.
  */
-async function gateRefusal(
-  input: GraphqlMutationInput,
-  riskyFields: string[],
-  channel?: ElicitationChannel | null,
-): Promise<CallToolResult | null> {
-  if (riskyFields.length === 0) {
+async function gateRefusal(request: GateRequest): Promise<ConfirmationGateResult | null> {
+  const { input, prepared, channel, extra } = request;
+  const context = { toolName: TOOL_NAME, args: { ...input }, extra };
+  if (prepared.riskyFields.length === 0) {
+    const fields = summarizeRootFields(prepared.parsed.document);
+    const scope = fields.length > 0 ? ` (${fields.join(", ")})` : "";
     return requireConfirmationInteractive({
       confirm: input.confirm,
-      actionDescription: "run a raw GraphQL mutation against the Unraid API",
+      actionDescription: `run a raw GraphQL mutation${scope} against the Unraid API`,
       channel,
+      context,
     });
   }
   return requireRiskAcknowledgementInteractive({
     flags: input,
-    refusalMessage: riskyRefusalMessage(riskyFields),
+    refusalMessage: riskyRefusalMessage(prepared.riskyFields),
     channel,
+    context,
   });
 }
 
@@ -140,13 +153,13 @@ export function createGraphqlMutationHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (input: GraphqlMutationInput): Promise<CallToolResult> => {
+  return async (input: GraphqlMutationInput, extra?: unknown): Promise<ConfirmationGateResult> => {
     try {
       const prepared = prepareMutation(input);
       if ("early" in prepared) {
         return prepared.early;
       }
-      const refusal = await gateRefusal(input, prepared.riskyFields, channel);
+      const refusal = await gateRefusal({ input, prepared, channel, extra });
       if (refusal) {
         return refusal;
       }

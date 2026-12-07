@@ -27,7 +27,6 @@ export type TransportFactory = (onInitialized: (sessionId: string) => void) => T
 export interface SessionStoreOptions {
   buildServer: () => McpServer;
   logger: Logger;
-  allowedHosts?: string[];
   now?: () => number;
   buildTransport?: TransportFactory;
 }
@@ -206,6 +205,11 @@ export class SessionStore {
     }
   }
 
+  /** Closes every active session during server shutdown. */
+  async closeAll(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((id) => this.remove(id)));
+  }
+
   /** Closes and forgets one session; close failures are logged, not thrown. */
   private async remove(sessionId: string): Promise<void> {
     const record = this.sessions.get(sessionId);
@@ -216,13 +220,11 @@ export class SessionStore {
     await this.closePair(record.transport, record.server, sessionId);
   }
 
-  /** The real SDK transport: session ids, SSE responses, rebinding guard. */
+  /** The real SDK transport: session ids and SSE responses (host guard lives at HTTP edge). */
   private realTransport(onInitialized: (sessionId: string) => void): TransportLike {
     return new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: false,
-      enableDnsRebindingProtection: this.options.allowedHosts !== undefined,
-      allowedHosts: this.options.allowedHosts,
       onsessioninitialized: onInitialized,
     });
   }
