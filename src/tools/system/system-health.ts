@@ -57,11 +57,13 @@ const inputSchema = z.object({
   response_format: responseFormatSchema,
 });
 
+const severitySchema = z.enum(["ok", "warning", "critical"]);
+
 /** Shape of the structuredContent payload. */
 const outputSchema = z.object({
-  overall: z.enum(["ok", "warning", "critical"]),
+  overall: severitySchema,
   subsystems: z.array(
-    z.object({ subsystem: z.string(), severity: z.string(), detail: z.string() }),
+    z.object({ subsystem: z.string(), severity: severitySchema, detail: z.string() }),
   ),
 });
 

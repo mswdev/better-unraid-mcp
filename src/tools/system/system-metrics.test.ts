@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { SystemMetricsQuery, TemperatureUnit } from "../../types/unraid/graphql.js";
-import { firstText, recordingExecutor, throwingExecutor } from "../_shared/test-support.js";
-import { createSystemMetricsHandler } from "./system-metrics.js";
+import {
+  captureToolConfig,
+  firstText,
+  recordingExecutor,
+  throwingExecutor,
+} from "../_shared/test-support.js";
+import { createSystemMetricsHandler, registerSystemMetrics } from "./system-metrics.js";
 
 const eth0 = {
   name: "eth0",
@@ -428,5 +434,65 @@ describe("system_metrics multi-sensor summary and clock", () => {
     expect(firstText(result)).toMatch(
       /^As of 2026-06-06T16:00:08\.000Z \(America\/New_York, NTP off\):/,
     );
+  });
+});
+
+describe("system_metrics outputSchema", () => {
+  function declaredOutputSchema(): z.ZodType {
+    const config = captureToolConfig((server) =>
+      registerSystemMetrics(server, recordingExecutor(full).executor),
+    );
+    return config.outputSchema as z.ZodType;
+  }
+
+  it("validates structuredContent with temperature included, omitted, or null", async () => {
+    const outputSchema = declaredOutputSchema();
+    const withoutTemp: SystemMetricsQuery = {
+      metrics: {
+        cpu: null,
+        memory: null,
+        network: [{ ...eth0, operstate: null, utilizationPercent: null }],
+      },
+      systemTime: full.systemTime,
+    };
+    const nullTemp: SystemMetricsQuery = {
+      metrics: { ...full.metrics, temperature: null },
+      systemTime: full.systemTime,
+    };
+
+    const withTempResult = await createSystemMetricsHandler(recordingExecutor(full).executor)({
+      response_format: "concise",
+      include_temperature: true,
+    });
+    const withoutTempResult = await createSystemMetricsHandler(
+      recordingExecutor(withoutTemp).executor,
+    )({
+      response_format: "concise",
+      include_temperature: false,
+    });
+    const nullTempResult = await createSystemMetricsHandler(recordingExecutor(nullTemp).executor)({
+      response_format: "detailed",
+      include_temperature: true,
+    });
+
+    expect(outputSchema.safeParse(withTempResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(withoutTempResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(nullTempResult.structuredContent).success).toBe(true);
+  });
+
+  it("rejects structuredContent missing systemTime or malformed metrics", () => {
+    const outputSchema = declaredOutputSchema();
+
+    expect(
+      outputSchema.safeParse({ metrics: { cpu: null, memory: null, network: [] }, data_age_ms: 0 })
+        .success,
+    ).toBe(false);
+    expect(
+      outputSchema.safeParse({
+        metrics: { cpu: "bad", memory: null, network: [] },
+        systemTime: full.systemTime,
+        data_age_ms: 0,
+      }).success,
+    ).toBe(false);
   });
 });

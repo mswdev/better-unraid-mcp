@@ -38,29 +38,53 @@ const inputSchema = z.object({
   response_format: responseFormatSchema,
 });
 
-/**
- * One parity, data, or cache disk row. Only `id` and `name` are declared, so the
- * schema advertises the id array_disk_action needs; the remaining fields (status,
- * temperature, usage, errors) pass through untyped, since typing them deeply adds
- * no safety.
- */
-const diskRowSchema = z.looseObject({
+/** Base fields shared by parity, data, and cache disk rows. */
+const baseDiskRowSchema = z.object({
   id: z
     .string()
     .describe(
       "Array disk id; pass it to array_disk_action for mount, unmount, or clear_statistics.",
     ),
   name: z.string().nullable(),
+  status: z.string().nullable(),
+  temp: z.number().nullable(),
+  type: z.string(),
+});
+
+const dataDiskRowSchema = baseDiskRowSchema.extend({
+  fsFree: z.string().nullable(),
+  fsUsed: z.string().nullable(),
+  fsSize: z.string().nullable(),
+  numErrors: z.string().nullable(),
+  isSpinning: z.boolean().nullable(),
+});
+
+const cacheDiskRowSchema = baseDiskRowSchema.extend({
+  fsFree: z.string().nullable(),
+  fsUsed: z.string().nullable(),
 });
 
 /** Shape of the structuredContent payload. */
 const outputSchema = z.object({
   state: z.string(),
-  capacity: z.unknown(),
-  parityCheckStatus: z.unknown(),
-  parities: z.array(diskRowSchema),
-  disks: z.array(diskRowSchema),
-  caches: z.array(diskRowSchema),
+  capacity: z.object({
+    kilobytes: z.object({
+      free: z.string(),
+      used: z.string(),
+      total: z.string(),
+    }),
+  }),
+  parityCheckStatus: z.object({
+    status: z.string(),
+    progress: z.number().nullable(),
+    errors: z.number().nullable(),
+    running: z.boolean().nullable(),
+    paused: z.boolean().nullable(),
+    speed: z.string().nullable(),
+  }),
+  parities: z.array(baseDiskRowSchema),
+  disks: z.array(dataDiskRowSchema),
+  caches: z.array(cacheDiskRowSchema),
   data_age_ms: z.number(),
 });
 

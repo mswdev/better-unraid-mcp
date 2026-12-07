@@ -482,7 +482,7 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | Resources | `unraid://schema` (the vendored GraphQL SDL this package was built against), `unraid://health` (the system-health rollup as JSON), `unraid://doctor` (the connection self-test as JSON), and `unraid://live/history` (the last hour of recorded CPU, memory, and network history when `MCP_METRICS_HISTORY=true`, or a hint on how to turn it on). |
 | Live resources | Subscribe to `unraid://live/parity`, `unraid://live/docker-stats`, `unraid://live/metrics`, `unraid://live/ups`, `unraid://live/array`, and `unraid://live/notifications` for updates pushed over the Unraid API's WebSocket, or to `unraid://logs/{path}` to follow a log file. |
 | Prompts | Four guided workflows: `triage-array-problem`, `find-resource-hog`, `safe-container-update` (takes an optional `container` argument), and `health-report`. |
-| Structured output | `system_health`, `system_metrics`, `array_status`, and `docker_container_list` declare an `outputSchema` and return `structuredContent` alongside the human-readable text in both response formats. |
+| Structured output | `system_health`, `system_metrics`, `array_status`, and `docker_container_list` declare typed `outputSchema` contracts (covering subsystems/severities, metrics/time, array capacity/parity/disk rows, container metadata, and `data_age_ms` where cached) and return `structuredContent` alongside the human-readable text in both response formats. |
 | Complete annotations | Every tool declares `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint`, and a registry test enforces it. |
 
 ## Configuration
