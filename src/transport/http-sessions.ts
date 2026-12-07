@@ -40,7 +40,12 @@ interface SessionRecord {
   streaming: boolean;
 }
 
-/** True when the JSON-RPC body is (or contains) an `initialize` request. */
+/**
+ * True when the JSON-RPC body is (or contains) an `initialize` request.
+ *
+ * @param body - Parsed JSON-RPC body or batch.
+ * @returns `true` if any item in `body` has `method === "initialize"`.
+ */
 export function isInitializeRequest(body: unknown): boolean {
   const messages = Array.isArray(body) ? body : [body];
   return messages.some(
@@ -117,7 +122,11 @@ export class SessionStore {
     await this.createSession(request, response, body);
   }
 
-  /** Number of live sessions (diagnostics + tests). */
+  /**
+   * Number of live sessions (diagnostics + tests).
+   *
+   * @returns Count of currently registered sessions.
+   */
   size(): number {
     return this.sessions.size;
   }
@@ -182,12 +191,15 @@ export class SessionStore {
       this.options.logger.info(`MCP session ${sessionId} started`);
     };
     transport = this.buildTransport(onInitialized);
-    await server.connect(transport as never);
-    await transport.handleRequest(request, response, body);
-    if (!initialized) {
-      // Failed initialization must not accumulate connected server/transport
-      // pairs that no session entry will ever close.
-      await this.closePair(transport, server, "(uninitialized)");
+    try {
+      await server.connect(transport as never);
+      await transport.handleRequest(request, response, body);
+    } finally {
+      if (!initialized) {
+        // Failed initialization must not accumulate connected server/transport
+        // pairs that no session entry will ever close.
+        await this.closePair(transport, server, "(uninitialized)");
+      }
     }
   }
 
@@ -205,7 +217,11 @@ export class SessionStore {
     }
   }
 
-  /** Closes every active session during server shutdown. */
+  /**
+   * Closes every active session during server shutdown.
+   *
+   * @returns Resolves once all tracked sessions have closed.
+   */
   async closeAll(): Promise<void> {
     await Promise.all([...this.sessions.keys()].map((id) => this.remove(id)));
   }

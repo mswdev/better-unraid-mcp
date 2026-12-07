@@ -236,6 +236,30 @@ describe("SessionStore hardening", () => {
     expect(store.size()).toBe(0);
     expect(closed).toEqual(["dead-1"]);
   });
+
+  it("closes the server/transport pair even when handleRequest throws before initialization", async () => {
+    const closed: string[] = [];
+    const store = new SessionStore({
+      buildServer: fakeServer,
+      logger: noopLogger,
+      now: () => 0,
+      buildTransport: () => ({
+        handleRequest: async () => {
+          throw new Error("boom during initialize");
+        },
+        close: async () => {
+          closed.push("pair");
+        },
+      }),
+    });
+
+    await expect(
+      store.handle(fakeRequest("POST"), fakeResponse().response, initializeBody),
+    ).rejects.toThrow("boom during initialize");
+
+    expect(store.size()).toBe(0);
+    expect(closed).toEqual(["pair"]);
+  });
 });
 
 describe("SessionStore failure handling", () => {

@@ -144,7 +144,12 @@ export function validateAgainstSchema(
   return validate(schemaFor(loadSdl), document).map((error) => error.message);
 }
 
-/** The refusal text for a document that fails local validation (nothing was sent). */
+/**
+ * Formats the refusal text for a document that fails local validation (nothing was sent).
+ *
+ * @param messages - Validation error messages returned by {@link validateAgainstSchema}.
+ * @returns Human-readable refusal string listing each validation issue.
+ */
 export function validationFailure(messages: string[]): string {
   const bullets = messages.map((message) => `- ${message}`).join("\n");
   return `GraphQL validation failed against the vendored Unraid schema (nothing was sent):\n${bullets}`;

@@ -451,12 +451,18 @@ describe("startHttp", () => {
     expect(infos).toEqual(["better-unraid-mcp ready (http transport on 0.0.0.0:8080/mcp)"]);
   });
 
-  it("rejects and logs when the server cannot bind", async () => {
+  it("rejects and clears session sweeper and dispatcher when bind fails", async () => {
+    vi.useFakeTimers();
     const { logger, errors } = recordingLogger();
     const { factory } = fakeHttpServer(new Error("EADDRINUSE"));
+    const sessionStore = new SessionStore({ buildServer: buildRealServer, logger });
 
     await expect(startHttp({ ...options, logger }, factory)).rejects.toThrow("EADDRINUSE");
-    expect(errors).toEqual(["HTTP server error"]);
+    await expect(startHttp({ ...options, sessionStore, logger }, factory)).rejects.toThrow(
+      "EADDRINUSE",
+    );
+    expect(errors).toEqual(["HTTP server error", "HTTP server error"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("schedules no session sweeper in stateless mode", async () => {

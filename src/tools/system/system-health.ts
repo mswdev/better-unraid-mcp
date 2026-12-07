@@ -20,6 +20,7 @@ import {
 } from "../_shared/respond.js";
 
 const TOOL_NAME = "system_health";
+const PERCENT = 100;
 
 type Severity = "ok" | "warning" | "critical";
 
@@ -93,7 +94,7 @@ function checkCapacity(array: HealthArray): SubsystemHealth {
   if (total <= 0) {
     return { subsystem: "capacity", severity: "ok", detail: "Capacity not reported." };
   }
-  const percent = Math.round((used / total) * 100);
+  const percent = Math.round((used / total) * PERCENT);
   if (percent >= CAPACITY_CRITICAL_PERCENT) {
     return { subsystem: "capacity", severity: "critical", detail: `Array is ${percent}% full.` };
   }

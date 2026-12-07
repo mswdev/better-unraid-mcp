@@ -218,7 +218,11 @@ export class LiveResourceHub {
   private readonly listeners = new Set<LiveUpdateListener>();
   private nextGeneration = 0;
 
-  /** Creates a hub backed by one shared upstream feed and snapshot store. */
+  /**
+   * Creates a hub backed by one shared upstream feed and snapshot store.
+   *
+   * @param deps - Upstream subscription feed and snapshot cache store.
+   */
   constructor(deps: { feed: SubscriptionFeed; store: LiveSnapshotStore }) {
     this.feed = deps.feed;
     this.store = deps.store;
