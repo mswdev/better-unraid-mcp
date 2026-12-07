@@ -11,6 +11,16 @@ const HotDoc = parse("query Hot { a }") as unknown as TypedDocumentNode<
 >;
 const ColdDoc = parse("query Cold { b }") as unknown as TypedDocumentNode<{ b: number }, never>;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function countingInner() {
   let calls = 0;
   const inner: GraphQLExecutor = {
@@ -129,5 +139,90 @@ describe("CachingExecutor defaults and invalidation", () => {
   it("reports undefined age for non-object payloads", () => {
     expect(cacheAgeMs(42)).toBeUndefined();
     expect(cacheAgeMs(null)).toBeUndefined();
+  });
+
+  it("prevents an in-flight read from repopulating the cache after a mutation completes", async () => {
+    const staleRead = deferred<{ a: number }>();
+    let calls = 0;
+    const inner: GraphQLExecutor = {
+      execute: async (doc) => {
+        calls += 1;
+        const requested: unknown = doc;
+        if (requested === ArchiveDoc) {
+          return { archiveAll: true } as never;
+        }
+        if (calls === 1) {
+          return staleRead.promise as never;
+        }
+        return { a: calls } as never;
+      },
+    };
+    const executor = cacheWith(inner, () => 0);
+
+    const inflightRead = executor.execute(HotDoc);
+    await executor.execute(ArchiveDoc);
+    staleRead.resolve({ a: 1 });
+    const firstResult = await inflightRead;
+    const postMutation = await executor.execute(HotDoc);
+    const cachedPostMutation = await executor.execute(HotDoc);
+
+    expect(firstResult).toEqual({ a: 1 });
+    expect(cacheAgeMs(firstResult)).toBe(0);
+    expect(postMutation).toEqual({ a: 3 });
+    expect(cachedPostMutation).toBe(postMutation);
+    expect(calls).toBe(3);
+  });
+
+  it("prevents an in-flight read from populating the cache even when an overlapping mutation rejects", async () => {
+    const staleRead = deferred<{ a: number }>();
+    let calls = 0;
+    const inner: GraphQLExecutor = {
+      execute: async (doc) => {
+        calls += 1;
+        const requested: unknown = doc;
+        if (requested === ArchiveDoc) {
+          throw new Error("mutation failed");
+        }
+        if (calls === 1) {
+          return staleRead.promise as never;
+        }
+        return { a: calls } as never;
+      },
+    };
+    const executor = cacheWith(inner, () => 0);
+
+    const inflightRead = executor.execute(HotDoc);
+    await expect(executor.execute(ArchiveDoc)).rejects.toThrow("mutation failed");
+    staleRead.resolve({ a: 1 });
+    await inflightRead;
+    const postMutation = await executor.execute(HotDoc);
+
+    expect(postMutation).toEqual({ a: 3 });
+    expect(calls).toBe(3);
+  });
+
+  it("allows normal concurrent reads in the same generation to populate the cache", async () => {
+    const firstDeferred = deferred<{ a: number }>();
+    const secondDeferred = deferred<{ a: number }>();
+    let calls = 0;
+    const inner: GraphQLExecutor = {
+      execute: async () => {
+        calls += 1;
+        return (calls === 1 ? firstDeferred.promise : secondDeferred.promise) as never;
+      },
+    };
+    const executor = cacheWith(inner, () => 0);
+
+    const p1 = executor.execute(HotDoc);
+    const p2 = executor.execute(HotDoc);
+    firstDeferred.resolve({ a: 10 });
+    secondDeferred.resolve({ a: 20 });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    const r3 = await executor.execute(HotDoc);
+
+    expect(r1).toEqual({ a: 10 });
+    expect(r2).toEqual({ a: 20 });
+    expect(r3).toBe(r2);
+    expect(calls).toBe(2);
   });
 });

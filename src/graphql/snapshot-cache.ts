@@ -63,6 +63,8 @@ export class CachingExecutor implements GraphQLExecutor {
   private readonly ttlMs: number;
   private readonly now: () => number;
   private readonly cacheable: ReadonlySet<unknown>;
+  /** Incremented on every mutation invalidation so stale in-flight reads cannot repopulate. */
+  private generation = 0;
 
   /**
    * @param inner - The real executor performing the network round-trip.
@@ -98,8 +100,12 @@ export class CachingExecutor implements GraphQLExecutor {
       this.stampAge(cached.data, this.now() - cached.storedAtMs);
       return cached.data as TData;
     }
+    const readGeneration = this.generation;
     const data = await this.inner.execute(document, variables);
-    this.cache.set(key, { data, storedAtMs: this.now() });
+    // Skip caching if a mutation invalidated the snapshot while this read was in flight.
+    if (this.generation === readGeneration) {
+      this.cache.set(key, { data, storedAtMs: this.now() });
+    }
     this.stampAge(data, 0);
     return data;
   }
@@ -121,6 +127,7 @@ export class CachingExecutor implements GraphQLExecutor {
       return await this.inner.execute(document, variables);
     } finally {
       if (isMutation) {
+        this.generation += 1;
         this.cache.clear();
       }
     }
