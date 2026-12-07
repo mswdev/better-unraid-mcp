@@ -38,7 +38,13 @@ query SystemHealth {
   }
   docker {
     containers {
+      names
       isUpdateAvailable
+      isRebuildReady
+    }
+    containerUpdateStatuses {
+      name
+      updateStatus
     }
   }
 }
