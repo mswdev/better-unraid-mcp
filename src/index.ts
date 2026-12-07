@@ -122,6 +122,18 @@ function startStdioTransport(deps: AppDependencies) {
   });
 }
 
+function buildSessionStore(deps: AppDependencies): SessionStore | undefined {
+  const { env, registryOptions, liveHub, requestStateStore, logger } = deps;
+  if (!env.MCP_HTTP_SESSIONS) {
+    return undefined;
+  }
+  return new SessionStore({
+    buildServer: () =>
+      buildServer({ ...registryOptions, liveHub, requestStateStore, era: "legacy" }),
+    logger,
+  });
+}
+
 /** Starts the HTTP transport with its auth warning and optional session store. */
 async function startHttpTransport(deps: AppDependencies): Promise<void> {
   const { env, registryOptions, liveHub, requestStateStore, logger } = deps;
@@ -130,13 +142,6 @@ async function startHttpTransport(deps: AppDependencies): Promise<void> {
       "HTTP transport is running WITHOUT authentication (MCP_HTTP_ALLOW_UNAUTHENTICATED=true)",
     );
   }
-  const sessionStore = env.MCP_HTTP_SESSIONS
-    ? new SessionStore({
-        buildServer: () =>
-          buildServer({ ...registryOptions, liveHub, requestStateStore, era: "legacy" }),
-        logger,
-      })
-    : undefined;
   await startHttp({
     buildServer: (ctx) =>
       buildServer({
@@ -150,7 +155,7 @@ async function startHttpTransport(deps: AppDependencies): Promise<void> {
     host: env.MCP_HTTP_HOST,
     allowedHosts: env.MCP_HTTP_ALLOWED_HOSTS,
     bearerToken: env.MCP_HTTP_BEARER_TOKEN,
-    sessionStore,
+    sessionStore: buildSessionStore(deps),
     liveHub,
     logger,
   });

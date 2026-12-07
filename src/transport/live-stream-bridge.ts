@@ -79,6 +79,7 @@ function attachStreamLifecycle(input: {
       return;
     }
     released = true;
+    input.request.signal.removeEventListener("abort", releaseAll);
     for (const release of releases) {
       release();
     }

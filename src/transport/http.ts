@@ -337,6 +337,7 @@ function closeHttpServer(httpServer: HttpServerLike): Promise<void> {
 }
 
 function buildServerHandle(input: {
+  options: HttpTransportOptions;
   httpServer: HttpServerLike;
   sweeper?: ReturnType<typeof setInterval>;
   dispatcher: HttpDispatcher;
@@ -346,6 +347,7 @@ function buildServerHandle(input: {
       if (input.sweeper) {
         clearInterval(input.sweeper);
       }
+      dispatcherCache.delete(input.options);
       await input.dispatcher.close();
       await closeHttpServer(input.httpServer);
     },
@@ -379,19 +381,24 @@ export function startHttp(
   const dispatcher = getDispatcher(options);
   return new Promise((resolve, reject) => {
     const httpServer = createHttpServer(createRequestListener(options));
-    httpServer.on("error", (error) => {
-      options.logger.error({ err: error }, "HTTP server error");
-      reject(error);
-    });
     const sweeper = options.sessionStore
       ? setInterval(() => options.sessionStore?.sweep(), SESSION_SWEEP_INTERVAL_MS)
       : undefined;
     sweeper?.unref?.();
+    httpServer.on("error", (error) => {
+      if (sweeper) {
+        clearInterval(sweeper);
+      }
+      dispatcherCache.delete(options);
+      void dispatcher.close();
+      options.logger.error({ err: error }, "HTTP server error");
+      reject(error);
+    });
     httpServer.listen(options.port, options.host, () => {
       options.logger.info(
         `better-unraid-mcp ready (http transport on ${options.host}:${options.port}${MCP_PATH})`,
       );
-      resolve(buildServerHandle({ httpServer, sweeper, dispatcher }));
+      resolve(buildServerHandle({ options, httpServer, sweeper, dispatcher }));
     });
   });
 }

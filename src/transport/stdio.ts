@@ -53,20 +53,40 @@ export class ObservingStdioTransport implements Transport {
   private onmessageHandler?: Transport["onmessage"];
   private oncloseHandler?: Transport["onclose"];
 
-  /** Creates a transport observer forwarding traffic to `inner` and hubbing `liveHub`. */
+  /**
+   * Creates a transport observer forwarding traffic to `inner` and hubbing `liveHub`.
+   *
+   * @param inner - Underlying SDK stdio transport.
+   * @param liveHub - Shared upstream live-resource subscription hub.
+   */
   constructor(
     private readonly inner: Transport,
     private readonly liveHub: LiveResourceHub,
   ) {}
 
+  /**
+   * Forwards the session identifier of the wrapped transport.
+   *
+   * @returns Optional session ID assigned by `inner`.
+   */
   get sessionId(): string | undefined {
     return this.inner.sessionId;
   }
 
+  /**
+   * Current inbound message handler registered by the server.
+   *
+   * @returns The wrapped message callback, if set.
+   */
   get onmessage(): Transport["onmessage"] {
     return this.onmessageHandler;
   }
 
+  /**
+   * Installs an inbound message handler that tears down cancelled live subscriptions.
+   *
+   * @param handler - Callback receiving inbound JSON-RPC messages.
+   */
   set onmessage(handler: Transport["onmessage"]) {
     this.onmessageHandler = handler;
     this.inner.onmessage = handler
@@ -77,10 +97,20 @@ export class ObservingStdioTransport implements Transport {
       : undefined;
   }
 
+  /**
+   * Current close listener registered by the server.
+   *
+   * @returns The wrapped close callback, if set.
+   */
   get onclose(): Transport["onclose"] {
     return this.oncloseHandler;
   }
 
+  /**
+   * Installs a close listener that releases all remaining live subscriptions.
+   *
+   * @param handler - Callback fired when the underlying transport closes.
+   */
   set onclose(handler: Transport["onclose"]) {
     this.oncloseHandler = handler;
     this.inner.onclose = handler
@@ -91,27 +121,60 @@ export class ObservingStdioTransport implements Transport {
       : undefined;
   }
 
+  /**
+   * Current error listener forwarded to `inner`.
+   *
+   * @returns The registered error callback, if set.
+   */
   get onerror(): Transport["onerror"] {
     return this.inner.onerror;
   }
 
+  /**
+   * Sets the error listener on the underlying transport.
+   *
+   * @param handler - Callback invoked on transport errors.
+   */
   set onerror(handler: Transport["onerror"]) {
     this.inner.onerror = handler;
   }
 
+  /**
+   * Forwards negotiated protocol version updates when supported by `inner`.
+   *
+   * @param version - Negotiated MCP protocol version string.
+   * @returns Nothing.
+   */
   setProtocolVersion = (version: string): void => {
     this.inner.setProtocolVersion?.(version);
   };
 
+  /**
+   * Starts the underlying transport.
+   *
+   * @returns Resolves when the underlying transport is listening.
+   */
   async start(): Promise<void> {
     await this.inner.start();
   }
 
+  /**
+   * Observes outbound listen acks/results before sending through `inner`.
+   *
+   * @param message - Outbound JSON-RPC message.
+   * @param options - Optional transport send options.
+   * @returns Resolves once `inner.send` finishes.
+   */
   async send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
     this.observeOutbound(message);
     await this.inner.send(message, options);
   }
 
+  /**
+   * Releases all remaining live subscriptions and closes the underlying transport.
+   *
+   * @returns Resolves once `inner.close` finishes.
+   */
   async close(): Promise<void> {
     this.releaseAll();
     await this.inner.close();

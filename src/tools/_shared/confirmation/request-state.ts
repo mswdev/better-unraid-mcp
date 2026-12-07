@@ -107,7 +107,11 @@ export class RequestStateStore {
   private readonly now: () => number;
   private readonly consumedNonces = new Map<string, number>();
 
-  /** Creates a confirmation state store with a 256-bit default process key. */
+  /**
+   * Creates a confirmation state store with a 256-bit default process key.
+   *
+   * @param options - Optional signing secret, TTL override, and injectable clock.
+   */
   constructor(options: RequestStateStoreOptions = {}) {
     const key = options.key ?? randomBytes(SECRET_BYTE_LENGTH);
     const ttlSeconds = options.ttlSeconds ?? DEFAULT_CONFIRMATION_TTL_SECONDS;
