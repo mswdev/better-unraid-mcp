@@ -11,6 +11,7 @@ interface Registration {
   hasHandler: boolean;
   annotations: unknown;
   hasOutputSchema: boolean;
+  outputSchema: unknown;
   inputSchema: unknown;
 }
 
@@ -57,6 +58,7 @@ function fakeServer() {
           hasHandler: typeof handler === "function",
           annotations: config?.annotations,
           hasOutputSchema: config?.outputSchema !== undefined,
+          outputSchema: config?.outputSchema,
           inputSchema: config?.inputSchema,
         });
       },
@@ -398,20 +400,50 @@ describe("input schema audit", () => {
   });
 });
 
+/** Lists JSON Schema paths that represent untyped `z.unknown()` nodes. */
+function untypedOutputPaths(node: Record<string, unknown>, path: string): string[] {
+  const hasType =
+    node.type !== undefined ||
+    node.anyOf !== undefined ||
+    node.oneOf !== undefined ||
+    node.allOf !== undefined ||
+    node.enum !== undefined ||
+    node.const !== undefined;
+  const own = hasType ? [] : [path];
+  const items = node.items as Record<string, unknown> | undefined;
+  const inItems = items ? untypedOutputPaths(items, `${path}[]`) : [];
+  const props = (node.properties as Record<string, Record<string, unknown>> | undefined) ?? {};
+  const inProps = Object.entries(props).flatMap(([name, child]) =>
+    untypedOutputPaths(child, `${path}.${name}`),
+  );
+  const anyOf = (node.anyOf as Array<Record<string, unknown>> | undefined) ?? [];
+  const inAnyOf = anyOf.flatMap((variant, index) =>
+    untypedOutputPaths(variant, `${path}|${index}`),
+  );
+  return [...own, ...inItems, ...inProps, ...inAnyOf];
+}
+
 describe("structured output tools", () => {
-  it("the four structured reads declare an outputSchema", () => {
+  it("only the four structured reads declare a tight outputSchema with no untyped nodes", () => {
     const { server, registrations } = fakeServer();
-
-    registerAll(server);
-
-    for (const name of [
+    const expected = new Set([
       "system_health",
       "system_metrics",
       "array_status",
       "docker_container_list",
-    ]) {
+    ]);
+
+    registerAll(server);
+
+    const declared = registrations.filter((r) => r.hasOutputSchema).map((r) => r.name);
+    expect(new Set(declared)).toEqual(expected);
+    for (const name of expected) {
       const reg = registrations.find((r) => r.name === name);
-      expect(reg?.hasOutputSchema, `${name} should declare outputSchema`).toBe(true);
+      expect(reg?.outputSchema).toBeDefined();
+      const jsonSchema = z.toJSONSchema(reg?.outputSchema as z.ZodType, {
+        io: "output",
+      }) as Record<string, unknown>;
+      expect(untypedOutputPaths(jsonSchema, name)).toEqual([]);
     }
   });
 });

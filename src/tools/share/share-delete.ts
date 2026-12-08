@@ -1,8 +1,15 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor } from "../../shell/executor.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { quoteForShell } from "../_shared/quote-shell.js";
 import { sshUnavailableError } from "../_shared/require-shell.js";
@@ -98,7 +105,7 @@ export function createShareDeleteHandler(
   shell: ShellExecutor | null,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ShareDeleteArgs): Promise<CallToolResult> => {
+  return async (args: ShareDeleteArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!shell) {
       return sshUnavailableError();
     }
@@ -110,6 +117,7 @@ export function createShareDeleteHandler(
       flags: args,
       refusalMessage: `Refusing to delete share "${args.name}": this removes the share's configuration (SMB/NFS export, allocation settings). It never deletes files, and refuses while the share holds data. Re-call with "confirm": true and "acknowledge_risk": true to proceed. No changes were made.`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

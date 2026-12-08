@@ -3,11 +3,15 @@ import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import { ArraySetStateDocument, type ArrayStateInputState } from "../../types/unraid/graphql.js";
 import {
+  type ConfirmationGateResult,
   confirmSchema,
   requireConfirmationInteractive,
   requireRiskAcknowledgementInteractive,
-} from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import {
   formatResponse,
@@ -97,12 +101,15 @@ interface ArrayActionArgs {
 async function gateRefusal(
   args: ArrayActionArgs,
   channel?: ElicitationChannel | null,
-): Promise<CallToolResult | null> {
+  extra?: unknown,
+): Promise<ConfirmationGateResult | null> {
+  const context = { toolName: TOOL_NAME, args: { ...args }, extra };
   if (args.action !== "stop") {
     return requireConfirmationInteractive({
       confirm: args.confirm,
       actionDescription: `${args.action} the array`,
       channel,
+      context,
     });
   }
   return requireRiskAcknowledgementInteractive({
@@ -110,6 +117,7 @@ async function gateRefusal(
     refusalMessage:
       'Refusing to stop the array: Unraid will take every share, Docker container, and VM offline until the array is started again. Re-call with "confirm": true and "acknowledge_risk": true to proceed. No changes were made.',
     channel,
+    context,
   });
 }
 
@@ -158,9 +166,9 @@ export function createArrayActionHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ArrayActionArgs): Promise<CallToolResult> => {
+  return async (args: ArrayActionArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const { response_format, action } = args;
-    const refusal = await gateRefusal(args, channel);
+    const refusal = await gateRefusal(args, channel, extra);
     if (refusal) {
       return refusal;
     }

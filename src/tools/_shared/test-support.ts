@@ -1,4 +1,9 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import {
+  type CallToolResult,
+  type InputRequiredResult,
+  isInputRequiredResult,
+  type McpServer,
+} from "@modelcontextprotocol/server";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import type { ShellExecutor, ShellResult } from "../../shell/executor.js";
 
@@ -38,14 +43,29 @@ export function captureToolConfig(register: (server: McpServer) => void): Captur
 }
 
 /**
+ * Narrows a handler return value to `CallToolResult`, failing loudly if the tool
+ * suspended for interactive input instead.
+ *
+ * @param result - The tool handler return value.
+ * @returns The narrowed `CallToolResult`.
+ * @throws Error when the handler returned an `InputRequiredResult`.
+ */
+export function asToolResult(result: CallToolResult | InputRequiredResult): CallToolResult {
+  if (isInputRequiredResult(result)) {
+    throw new Error("Expected CallToolResult, got InputRequiredResult");
+  }
+  return result;
+}
+
+/**
  * Returns the text of the first content block, asserting it is a text block.
  *
  * @param result - The tool result to read.
  * @returns The text of the first content block.
  * @throws Error when the first content block is missing or not text.
  */
-export function firstText(result: CallToolResult): string {
-  const block = result.content[0];
+export function firstText(result: CallToolResult | InputRequiredResult): string {
+  const block = asToolResult(result).content[0];
   if (block?.type !== "text") {
     throw new Error("Expected a text content block");
   }

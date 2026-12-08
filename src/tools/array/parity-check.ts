@@ -7,8 +7,15 @@ import {
   ParityCheckResumeDocument,
   ParityCheckStartDocument,
 } from "../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import {
   formatResponse,
@@ -82,7 +89,8 @@ function describeAction(args: ParityCheckArgs): string {
 async function gateRefusal(
   args: ParityCheckArgs,
   channel?: ElicitationChannel | null,
-): Promise<CallToolResult | null> {
+  extra?: unknown,
+): Promise<ConfirmationGateResult | null> {
   if (args.correct !== undefined && args.action !== "start") {
     return toolError(
       '`correct` is only valid with action "start" (it selects a correcting check). No changes were made.',
@@ -92,6 +100,7 @@ async function gateRefusal(
     confirm: args.confirm,
     actionDescription: describeAction(args),
     channel,
+    context: { toolName: TOOL_NAME, args: { ...args }, extra },
   });
 }
 
@@ -175,9 +184,9 @@ export function createParityCheckHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ParityCheckArgs): Promise<CallToolResult> => {
+  return async (args: ParityCheckArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const { response_format, action } = args;
-    const refusal = await gateRefusal(args, channel);
+    const refusal = await gateRefusal(args, channel, extra);
     if (refusal) {
       return refusal;
     }

@@ -5,6 +5,7 @@ import {
   ParityHistoryDocument,
   SystemHealthDocument,
   type SystemHealthQuery,
+  type UpdateStatus,
   UpsStatusDocument,
   type UpsStatusQuery,
 } from "../../types/unraid/graphql.js";
@@ -19,6 +20,7 @@ import {
 } from "../_shared/respond.js";
 
 const TOOL_NAME = "system_health";
+const PERCENT = 100;
 
 type Severity = "ok" | "warning" | "critical";
 
@@ -56,11 +58,13 @@ const inputSchema = z.object({
   response_format: responseFormatSchema,
 });
 
+const severitySchema = z.enum(["ok", "warning", "critical"]);
+
 /** Shape of the structuredContent payload. */
 const outputSchema = z.object({
-  overall: z.enum(["ok", "warning", "critical"]),
+  overall: severitySchema,
   subsystems: z.array(
-    z.object({ subsystem: z.string(), severity: z.string(), detail: z.string() }),
+    z.object({ subsystem: z.string(), severity: severitySchema, detail: z.string() }),
   ),
 });
 
@@ -90,7 +94,7 @@ function checkCapacity(array: HealthArray): SubsystemHealth {
   if (total <= 0) {
     return { subsystem: "capacity", severity: "ok", detail: "Capacity not reported." };
   }
-  const percent = Math.round((used / total) * 100);
+  const percent = Math.round((used / total) * PERCENT);
   if (percent >= CAPACITY_CRITICAL_PERCENT) {
     return { subsystem: "capacity", severity: "critical", detail: `Array is ${percent}% full.` };
   }
@@ -261,6 +265,122 @@ function checkUps(reading: UpsReading): SubsystemHealth {
   return { subsystem: "ups", severity: "warning", detail };
 }
 
+type HealthDocker = NonNullable<HealthData["docker"]>;
+type HealthContainer = HealthDocker["containers"][number];
+type ExplicitStatusItem = HealthDocker["containerUpdateStatuses"][number];
+
+interface DockerUpdateCounts {
+  upToDate: number;
+  updateAvailable: number;
+  rebuildReady: number;
+  unknown: number;
+}
+
+/** Strips a single leading slash that Docker prepends to container names. */
+function normalizeContainerName(name: string): string {
+  return name.startsWith("/") ? name.slice(1) : name;
+}
+
+function buildStatusLookup(items: readonly ExplicitStatusItem[]): Map<string, UpdateStatus> {
+  const map = new Map<string, UpdateStatus>();
+  for (const item of items) {
+    map.set(normalizeContainerName(item.name), item.updateStatus);
+  }
+  return map;
+}
+
+function findExplicitStatus(
+  container: HealthContainer,
+  explicitByName: Map<string, UpdateStatus>,
+): { name: string; status: UpdateStatus } | undefined {
+  for (const rawName of container.names ?? []) {
+    const normalized = normalizeContainerName(rawName);
+    const status = explicitByName.get(normalized);
+    if (status !== undefined) {
+      return { name: normalized, status };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Fallback when `containerUpdateStatuses` has no entry for a container.
+ * A null `isUpdateAvailable` leaves status undetermined, never current.
+ */
+function fallbackContainerStatus(container: HealthContainer): UpdateStatus {
+  if (container.isUpdateAvailable === true) {
+    return "UPDATE_AVAILABLE";
+  }
+  if (container.isRebuildReady === true) {
+    return "REBUILD_READY";
+  }
+  return container.isUpdateAvailable === false ? "UP_TO_DATE" : "UNKNOWN";
+}
+
+function addStatusCount(counts: DockerUpdateCounts, status: UpdateStatus): void {
+  if (status === "UP_TO_DATE") {
+    counts.upToDate += 1;
+    return;
+  }
+  if (status === "UPDATE_AVAILABLE") {
+    counts.updateAvailable += 1;
+    return;
+  }
+  if (status === "REBUILD_READY") {
+    counts.rebuildReady += 1;
+    return;
+  }
+  counts.unknown += 1;
+}
+
+function countDockerUpdates(docker: HealthDocker): DockerUpdateCounts {
+  const containers = docker.containers ?? [];
+  const explicitByName = buildStatusLookup(docker.containerUpdateStatuses ?? []);
+  const matchedNames = new Set<string>();
+  const counts: DockerUpdateCounts = {
+    upToDate: 0,
+    updateAvailable: 0,
+    rebuildReady: 0,
+    unknown: 0,
+  };
+  for (const container of containers) {
+    const match = findExplicitStatus(container, explicitByName);
+    if (match) {
+      matchedNames.add(match.name);
+      addStatusCount(counts, match.status);
+    } else {
+      addStatusCount(counts, fallbackContainerStatus(container));
+    }
+  }
+  for (const [name, status] of explicitByName) {
+    if (!matchedNames.has(name)) {
+      addStatusCount(counts, status);
+    }
+  }
+  return counts;
+}
+
+function formatDockerDetail(counts: DockerUpdateCounts): string {
+  const { upToDate, updateAvailable, rebuildReady, unknown } = counts;
+  const total = upToDate + updateAvailable + rebuildReady + unknown;
+  if (total === 0) {
+    return "No Docker containers present.";
+  }
+  if (updateAvailable === 0 && rebuildReady === 0 && unknown === 0) {
+    return "All container images current.";
+  }
+  if (updateAvailable > 0 && rebuildReady === 0 && unknown === 0 && upToDate === 0) {
+    return `${updateAvailable} container update(s) available (docker_container_update).`;
+  }
+  const parts: string[] = [];
+  if (updateAvailable > 0) parts.push(`${updateAvailable} container update(s) available`);
+  if (rebuildReady > 0) parts.push(`${rebuildReady} container(s) rebuild-ready`);
+  if (unknown > 0) parts.push(`${unknown} container update status(es) unknown`);
+  if (upToDate > 0) parts.push(`${upToDate} current`);
+  const actionHint = updateAvailable > 0 || rebuildReady > 0 ? " (docker_container_update)" : "";
+  return `${parts.join(", ")}${actionHint}.`;
+}
+
 function checkDockerUpdates(data: HealthData): SubsystemHealth {
   if (data.docker === null) {
     return {
@@ -269,14 +389,12 @@ function checkDockerUpdates(data: HealthData): SubsystemHealth {
       detail: `Docker status unknown: ${DOCKER_UNAVAILABLE}.`,
     };
   }
-  const pending = data.docker.containers.filter((c) => c.isUpdateAvailable === true).length;
-  if (pending === 0) {
-    return { subsystem: "docker", severity: "ok", detail: "All container images current." };
-  }
+  const counts = countDockerUpdates(data.docker);
+  const hasAttention = counts.updateAvailable > 0 || counts.rebuildReady > 0 || counts.unknown > 0;
   return {
     subsystem: "docker",
-    severity: "warning",
-    detail: `${pending} container update(s) available (docker_container_update).`,
+    severity: hasAttention ? "warning" : "ok",
+    detail: formatDockerDetail(counts),
   };
 }
 
@@ -363,7 +481,7 @@ export function registerSystemHealth(server: McpServer, client: GraphQLExecutor)
     {
       title: "System Health Rollup",
       description:
-        "Read-only. One severity-scored health report (OK / WARNING / CRITICAL) across array state, capacity, disk status and temperatures, parity (the last recorded check's outcome and error count, plus any check in progress), unread notifications, UPS, and pending container updates — start here instead of assembling health from separate reads. Thresholds: capacity warns at 90% and goes critical at 95%; disk temps warn at 50°C and go critical at 60°C; a last parity check with errors or a FAILED outcome warns. Follow up with array_status, disk_list, parity_history, or notification_alerts for depth.",
+        "Read-only. One severity-scored health report (OK / WARNING / CRITICAL) across array state, capacity, disk status and temperatures, parity (the last recorded check's outcome and error count, plus any check in progress), unread notifications, UPS, and container update status (pending updates, rebuild-ready, or unknown) — start here instead of assembling health from separate reads. Thresholds: capacity warns at 90% and goes critical at 95%; disk temps warn at 50°C and go critical at 60°C; a last parity check with errors or a FAILED outcome warns. Follow up with array_status, disk_list, parity_history, or notification_alerts for depth.",
       inputSchema,
       outputSchema,
       annotations: {

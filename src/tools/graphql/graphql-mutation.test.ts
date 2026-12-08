@@ -1,16 +1,21 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
+import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
-  createElicitationChannel,
+  attachRequestStateStore,
   type ElicitationChannel,
   type ElicitationOutcome,
   type ElicitationPrompt,
-} from "../_shared/elicitation.js";
+} from "../_shared/confirmation/elicitation.js";
+import { RequestStateStore } from "../_shared/confirmation/request-state.js";
 import { firstText, recordingExecutor, throwingExecutor } from "../_shared/test-support.js";
-import { createGraphqlMutationHandler } from "./graphql-mutation.js";
+import { createGraphqlMutationHandler, registerGraphqlMutation } from "./graphql-mutation.js";
 
 const ARCHIVE_ALL = "mutation { archiveAll { unread { total } } }";
 const STOP_ARRAY = "mutation { array { setState(input: { desiredState: STOP }) { state } } }";
+const FRAGMENT_MUTATION =
+  "mutation { ...ArchivePart } fragment ArchivePart on Mutation { archiveAll { unread { total } } }";
 
 /** Channel fake answering every prompt with one scripted outcome and recording each prompt. */
 function recordingChannel(outcome: ElicitationOutcome) {
@@ -25,28 +30,42 @@ function recordingChannel(outcome: ElicitationOutcome) {
   return { channel, prompts };
 }
 
-/** The form a fake client submits back, and the forms it was asked to fill. */
-interface ElicitingServer {
-  server: McpServer;
-  requiredFields: string[][];
-}
+/** Connects a real McpServer + Client over InMemoryTransport so elicitation drives the live gate. */
+async function callViaRealClient(options: {
+  executor: GraphQLExecutor;
+  mutation: string;
+  answer: Record<string, string | number | boolean | string[]>;
+}) {
+  const store = new RequestStateStore();
+  const server = new McpServer(
+    { name: "test", version: "1.0.0" },
+    { requestState: { verify: store.verify } },
+  );
+  attachRequestStateStore(server, store);
+  registerGraphqlMutation(server, options.executor);
 
-/**
- * A minimal McpServer fake whose client supports elicitation and submits the
- * given form, so a test drives the real channel's "every box ticked" rule.
- */
-function elicitingServer(content: Record<string, unknown>): ElicitingServer {
   const requiredFields: string[][] = [];
-  const server = {
-    server: {
-      getClientCapabilities: () => ({ elicitation: {} }),
-      elicitInput: async (params: { requestedSchema: { required: string[] } }) => {
-        requiredFields.push(params.requestedSchema.required);
-        return { action: "accept", content };
-      },
-    },
-  } as unknown as McpServer;
-  return { server, requiredFields };
+  const client = new Client(
+    { name: "test-client", version: "1.0.0" },
+    { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: "auto" } },
+  );
+  client.setRequestHandler("elicitation/create", (req) => {
+    const params = req.params as { requestedSchema?: { required?: string[] } };
+    requiredFields.push(params.requestedSchema?.required ?? []);
+    return { action: "accept", content: options.answer };
+  });
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const result = await client.callTool({
+      name: "graphql_mutation",
+      arguments: { mutation: options.mutation },
+    });
+    return { result, requiredFields };
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
 }
 
 describe("graphql_mutation", () => {
@@ -193,10 +212,12 @@ describe("graphql_mutation elicitation", () => {
 
   it("runs a risky mutation after one prompt with both boxes ticked", async () => {
     const { executor, calls } = recordingExecutor({ array: { setState: { state: "STOPPED" } } });
-    const { server, requiredFields } = elicitingServer({ confirm: true, acknowledge_risk: true });
-    const handler = createGraphqlMutationHandler(executor, createElicitationChannel(server));
 
-    const result = await handler({ mutation: STOP_ARRAY });
+    const { result, requiredFields } = await callViaRealClient({
+      executor,
+      mutation: STOP_ARRAY,
+      answer: { confirm: true, acknowledge_risk: true },
+    });
 
     expect(result.isError).toBeUndefined();
     expect(requiredFields).toEqual([["confirm", "acknowledge_risk"]]);
@@ -205,13 +226,15 @@ describe("graphql_mutation elicitation", () => {
 
   it("requires both boxes: a risky prompt answered with confirm alone sends nothing", async () => {
     const { executor, calls } = recordingExecutor({});
-    const { server, requiredFields } = elicitingServer({ confirm: true });
-    const handler = createGraphqlMutationHandler(executor, createElicitationChannel(server));
 
-    const result = await handler({ mutation: STOP_ARRAY });
+    const { result, requiredFields } = await callViaRealClient({
+      executor,
+      mutation: STOP_ARRAY,
+      answer: { confirm: true },
+    });
 
     expect(result.isError).toBe(true);
-    expect(firstText(result)).toContain("declined");
+    expect(firstText(result as never)).toContain("declined");
     expect(requiredFields).toHaveLength(1);
     expect(calls).toHaveLength(0);
   });
@@ -231,17 +254,21 @@ describe("graphql_mutation elicitation", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("keeps the one-checkbox prompt for a benign mutation", async () => {
+  it("keeps the one-checkbox prompt for a benign mutation and falls back when root fields use fragments", async () => {
     const { executor, calls } = recordingExecutor({ archiveAll: { unread: { total: 0 } } });
     const { channel, prompts } = recordingChannel("accepted");
     const handler = createGraphqlMutationHandler(executor, channel);
 
     const result = await handler({ mutation: ARCHIVE_ALL });
+    const fragmentResult = await handler({ mutation: FRAGMENT_MUTATION });
 
     expect(result.isError).toBeUndefined();
-    expect(prompts).toHaveLength(1);
+    expect(fragmentResult.isError).toBeUndefined();
+    expect(prompts).toHaveLength(2);
     expect(prompts[0].requireRiskAcknowledgement).toBe(false);
-    expect(calls).toHaveLength(1);
+    expect(prompts[0].message).toContain("archiveAll");
+    expect(prompts[1].message).toContain("raw GraphQL mutation against the Unraid API");
+    expect(calls).toHaveLength(2);
   });
 
   it("falls back to the combined risk refusal when the prompt cannot be shown", async () => {

@@ -1,8 +1,15 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor } from "../../shell/executor.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { quoteForShell } from "../_shared/quote-shell.js";
 import { sshUnavailableError } from "../_shared/require-shell.js";
@@ -160,7 +167,7 @@ export function createServiceActionHandler(
   shell: ShellExecutor | null,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ServiceActionArgs): Promise<CallToolResult> => {
+  return async (args: ServiceActionArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!shell) {
       return sshUnavailableError();
     }
@@ -172,6 +179,7 @@ export function createServiceActionHandler(
       flags: args,
       refusalMessage: refusalMessage(args),
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

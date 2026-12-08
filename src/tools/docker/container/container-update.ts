@@ -1,12 +1,19 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../../graphql/client.js";
 import {
   DockerUpdateAllDocument,
   DockerUpdateContainersDocument,
 } from "../../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../../_shared/errors/error-message.js";
 import { progressContextFrom, sendProgress } from "../../_shared/progress.js";
 import {
@@ -93,29 +100,50 @@ function summarize(containers: UpdatedContainer[]): string {
   return `Update requested for ${containers.length} container(s): ${names.join(", ")}.`;
 }
 
+function describeUpdateAction(ids?: string[], all?: boolean): string {
+  if (ids && ids.length > 0) {
+    return `update Docker container(s) ${ids.join(", ")}`;
+  }
+  return all ? "update all updatable Docker containers" : "update Docker container(s)";
+}
+
+interface DockerUpdateInput {
+  response_format: ResponseFormat;
+  ids?: string[];
+  all?: boolean;
+  confirm?: boolean;
+}
+
+async function executeContainerUpdate(
+  client: GraphQLExecutor,
+  target: { mode: "all" } | { mode: "ids"; ids: string[] },
+  extra: unknown,
+): Promise<UpdatedContainer[]> {
+  const progress = progressContextFrom(extra);
+  const label = "ids" in target ? `${target.ids.length} container(s)` : "all updatable containers";
+  await sendProgress(progress, { progress: 0, total: 1, message: `Updating ${label}...` });
+  const containers = await runUpdate(client, target);
+  await sendProgress(progress, { progress: 1, total: 1, message: "Update finished." });
+  return containers;
+}
+
 /**
  * Creates the `docker_container_update` handler bound to a GraphQL executor.
  *
  * @param client - The GraphQL executor used to run the update mutation.
+ * @param channel - Optional elicitation channel for interactive confirmation.
  * @returns An MCP handler that pulls latest images and recreates containers.
  */
 export function createDockerContainerUpdateHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (
-    input: {
-      response_format: ResponseFormat;
-      ids?: string[];
-      all?: boolean;
-      confirm?: boolean;
-    },
-    extra?: unknown,
-  ): Promise<CallToolResult> => {
+  return async (input: DockerUpdateInput, extra?: unknown): Promise<ConfirmationGateResult> => {
     const refusal = await requireConfirmationInteractive({
       confirm: input.confirm,
-      actionDescription: "update Docker container(s)",
+      actionDescription: describeUpdateAction(input.ids, input.all),
       channel,
+      context: { toolName: TOOL_NAME, args: { ...input }, extra },
     });
     if (refusal) {
       return refusal;
@@ -124,13 +152,8 @@ export function createDockerContainerUpdateHandler(
     if ("error" in target) {
       return toolError(target.error);
     }
-    const progress = progressContextFrom(extra);
-    const label =
-      "ids" in target ? `${target.ids.length} container(s)` : "all updatable containers";
     try {
-      await sendProgress(progress, { progress: 0, total: 1, message: `Updating ${label}...` });
-      const containers = await runUpdate(client, target);
-      await sendProgress(progress, { progress: 1, total: 1, message: "Update finished." });
+      const containers = await executeContainerUpdate(client, target, extra);
       return formatResponse(input.response_format, summarize(containers), containers);
     } catch (error) {
       const message = errorMessage(error);

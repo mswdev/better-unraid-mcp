@@ -54,6 +54,28 @@ export function parseSingleOperation(source: string): ParsedOperation {
 }
 
 /**
+ * Collects the top-level selection field names across operation definitions so
+ * confirmation prompts identify what a raw GraphQL operation targets.
+ *
+ * @param document - The parsed operation document to inspect.
+ * @returns Top-level field names declared in operations.
+ */
+export function summarizeRootFields(document: DocumentNode): string[] {
+  const fields: string[] = [];
+  for (const definition of document.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) {
+      continue;
+    }
+    for (const selection of definition.selectionSet.selections) {
+      if (selection.kind === Kind.FIELD) {
+        fields.push(selection.name.value);
+      }
+    }
+  }
+  return fields;
+}
+
+/**
  * Collects the high-risk field names a document selects (at any depth), so
  * the mutation tool can demand acknowledge_risk before running them.
  *
@@ -122,7 +144,12 @@ export function validateAgainstSchema(
   return validate(schemaFor(loadSdl), document).map((error) => error.message);
 }
 
-/** The refusal text for a document that fails local validation (nothing was sent). */
+/**
+ * Formats the refusal text for a document that fails local validation (nothing was sent).
+ *
+ * @param messages - Validation error messages returned by {@link validateAgainstSchema}.
+ * @returns Human-readable refusal string listing each validation issue.
+ */
 export function validationFailure(messages: string[]): string {
   const bullets = messages.map((message) => `- ${message}`).join("\n");
   return `GraphQL validation failed against the vendored Unraid schema (nothing was sent):\n${bullets}`;

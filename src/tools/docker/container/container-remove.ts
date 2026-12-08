@@ -1,9 +1,16 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../../graphql/client.js";
 import { DockerRemoveContainerDocument } from "../../../types/unraid/graphql.js";
-import { confirmSchema, requireConfirmationInteractive } from "../../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../../_shared/errors/error-message.js";
 import {
   formatResponse,
@@ -33,31 +40,34 @@ function summarize(id: string, removed: boolean, withImage: boolean | undefined)
   return `Removed container ${id}.${note}`;
 }
 
+interface DockerContainerRemoveInput {
+  response_format: ResponseFormat;
+  id: string;
+  with_image?: boolean;
+  confirm?: boolean;
+}
+
 /**
  * Creates the `docker_container_remove` handler bound to a GraphQL executor.
  *
  * @param client - The GraphQL executor used to run the remove mutation.
+ * @param channel - Optional elicitation channel for interactive confirmation.
  * @returns An MCP handler that permanently removes a container.
  */
 export function createDockerContainerRemoveHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async ({
-    response_format,
-    id,
-    with_image,
-    confirm,
-  }: {
-    response_format: ResponseFormat;
-    id: string;
-    with_image?: boolean;
-    confirm?: boolean;
-  }): Promise<CallToolResult> => {
+  return async (
+    args: DockerContainerRemoveInput,
+    extra?: unknown,
+  ): Promise<ConfirmationGateResult> => {
+    const { response_format, id, with_image, confirm } = args;
     const refusal = await requireConfirmationInteractive({
       confirm,
       actionDescription: `remove container ${id}`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

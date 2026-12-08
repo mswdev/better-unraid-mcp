@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
@@ -9,8 +9,15 @@ import {
   ApiKeyUpdateDocument,
   type Role,
 } from "../../types/unraid/graphql.js";
-import { confirmSchema, requireRiskAcknowledgementInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireRiskAcknowledgementInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { toolError, toolText } from "../_shared/respond.js";
 
@@ -174,7 +181,7 @@ export function createApiKeyManageHandler(
   client: GraphQLExecutor,
   channel?: ElicitationChannel | null,
 ) {
-  return async (args: ApiKeyManageArgs): Promise<CallToolResult> => {
+  return async (args: ApiKeyManageArgs, extra?: unknown): Promise<ConfirmationGateResult> => {
     const validated = validateArgs(args);
     if (typeof validated === "string") {
       return toolError(`${validated} No changes were made.`);
@@ -183,6 +190,7 @@ export function createApiKeyManageHandler(
       flags: args,
       refusalMessage: refusalMessage(args),
       channel,
+      context: { toolName: TOOL_NAME, args: { ...args }, extra },
     });
     if (refusal) {
       return refusal;

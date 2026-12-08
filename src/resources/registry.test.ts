@@ -138,7 +138,7 @@ describe("registerAllResources", () => {
         caches: [],
       },
       notifications: { overview: { unread: { warning: 0, alert: 0 } } },
-      docker: { containers: [] },
+      docker: { containers: [], containerUpdateStatuses: [] },
       upsDevices: [],
       parityHistory: [],
     };

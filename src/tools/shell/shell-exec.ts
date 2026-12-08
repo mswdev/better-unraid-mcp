@@ -1,8 +1,15 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ShellExecutor, ShellResult } from "../../shell/executor.js";
-import { confirmSchema, requireConfirmationInteractive } from "../_shared/confirm.js";
-import { createElicitationChannel, type ElicitationChannel } from "../_shared/elicitation.js";
+import {
+  type ConfirmationGateResult,
+  confirmSchema,
+  requireConfirmationInteractive,
+} from "../_shared/confirmation/confirm.js";
+import {
+  createElicitationChannel,
+  type ElicitationChannel,
+} from "../_shared/confirmation/elicitation.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { progressContextFrom, startProgressHeartbeat } from "../_shared/progress.js";
 import { sshUnavailableError } from "../_shared/require-shell.js";
@@ -90,7 +97,7 @@ export function createShellExecHandler(
   shell: ShellExecutor | null,
   channel?: ElicitationChannel | null,
 ) {
-  return async (input: ShellExecInput, extra?: unknown): Promise<CallToolResult> => {
+  return async (input: ShellExecInput, extra?: unknown): Promise<ConfirmationGateResult> => {
     if (!shell) {
       return sshUnavailableError();
     }
@@ -98,6 +105,7 @@ export function createShellExecHandler(
       confirm: input.confirm,
       actionDescription: `run a shell command on the Unraid host as the SSH user: ${input.command}`,
       channel,
+      context: { toolName: TOOL_NAME, args: { ...input }, extra },
     });
     if (refusal) {
       return refusal;

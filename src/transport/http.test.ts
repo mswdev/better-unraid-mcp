@@ -201,9 +201,17 @@ describe("requestPath and method edge cases", () => {
     expect(calls.status).toBe(404);
   });
 
-  it("only ends a response whose headers were already sent when the handler fails", async () => {
+  it("only ends a response whose headers were already sent when routing throws", async () => {
     let wroteHead = false;
     let ended = false;
+    const brokenRequest = {
+      method: "POST",
+      url: "/mcp",
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from("{");
+        throw new Error("socket reset");
+      },
+    } as unknown as IncomingMessage;
     const response = {
       headersSent: true,
       writeHead() {
@@ -218,7 +226,7 @@ describe("requestPath and method edge cases", () => {
       },
     } as unknown as ServerResponse;
 
-    await routeRequest(fakeRequest("POST", "/mcp", "{}"), response, options);
+    await routeRequest(brokenRequest, response, options);
 
     expect(wroteHead).toBe(false);
     expect(ended).toBe(true);
@@ -307,23 +315,20 @@ describe("routeRequest with the real SDK transport", () => {
     expect(exchange.raw()).toContain('"serverInfo":{"name":"test-server","version":"1.0.0"}');
   });
 
-  it("closes the per-request server once the response closes", async () => {
+  it("closes the per-request server once the stateless response completes", async () => {
     const server = buildRealServer();
     const serverClosed = new Promise<void>((resolve) => {
       server.server.onclose = resolve;
     });
     const exchange = memoryExchange("POST", { body: initializeRequest });
+
     await routeRequest(exchange.request, exchange.response, {
       ...options,
       buildServer: () => server,
     });
     await exchange.finished;
-    const connectedBeforeClose = server.isConnected();
-
-    exchange.response.emit("close");
     await serverClosed;
 
-    expect(connectedBeforeClose).toBe(true);
     expect(server.isConnected()).toBe(false);
   });
 
@@ -446,12 +451,18 @@ describe("startHttp", () => {
     expect(infos).toEqual(["better-unraid-mcp ready (http transport on 0.0.0.0:8080/mcp)"]);
   });
 
-  it("rejects and logs when the server cannot bind", async () => {
+  it("rejects and clears session sweeper and dispatcher when bind fails", async () => {
+    vi.useFakeTimers();
     const { logger, errors } = recordingLogger();
     const { factory } = fakeHttpServer(new Error("EADDRINUSE"));
+    const sessionStore = new SessionStore({ buildServer: buildRealServer, logger });
 
     await expect(startHttp({ ...options, logger }, factory)).rejects.toThrow("EADDRINUSE");
-    expect(errors).toEqual(["HTTP server error"]);
+    await expect(startHttp({ ...options, sessionStore, logger }, factory)).rejects.toThrow(
+      "EADDRINUSE",
+    );
+    expect(errors).toEqual(["HTTP server error", "HTTP server error"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("schedules no session sweeper in stateless mode", async () => {
@@ -506,5 +517,100 @@ describe("startHttp", () => {
 
     expect(errors).toEqual(["Fatal error routing MCP request"]);
     expect(calls.attempts).toBe(1);
+  });
+
+  it("closes underlying http server, session store, and live hub subscriptions via handle.close()", async () => {
+    const clock = { nowMs: 0 };
+    const { sessionStore, openSession } = clockedSessionStore(clock);
+    await openSession();
+    const { logger } = recordingLogger();
+    let closedServer = false;
+    const factory: HttpServerFactory = () => ({
+      on() {
+        return this;
+      },
+      listen(_port, _host, onListening) {
+        onListening();
+        return this;
+      },
+      close(cb) {
+        closedServer = true;
+        cb?.();
+        return this;
+      },
+    });
+
+    const handle = await startHttp({ ...options, sessionStore, logger }, factory);
+    expect(sessionStore.size()).toBe(1);
+    await handle.close();
+    expect(sessionStore.size()).toBe(0);
+    expect(closedServer).toBe(true);
+
+    const failingFactory: HttpServerFactory = () => ({
+      on() {
+        return this;
+      },
+      listen(_port, _host, onListening) {
+        onListening();
+        return this;
+      },
+      close(cb) {
+        cb?.(new Error("close failed"));
+        return this;
+      },
+    });
+    const failingHandle = await startHttp({ ...options, logger }, failingFactory);
+    await expect(failingHandle.close()).rejects.toThrow("close failed");
+
+    const { factory: noCloseFactory } = fakeHttpServer("listening");
+    const noCloseHandle = await startHttp({ ...options, logger }, noCloseFactory);
+    await expect(noCloseHandle.close()).resolves.toBeUndefined();
+  });
+});
+
+describe("routeRequest Host guard and modern/legacy separation", () => {
+  it("rejects disallowed Host headers with 403", async () => {
+    const request = Object.assign(fakeRequest("POST", "/mcp", "{}"), {
+      headers: { host: "evil.example" },
+    }) as IncomingMessage;
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(request, response, { ...options, allowedHosts: ["localhost"] });
+
+    expect(calls.status).toBe(403);
+    expect(JSON.parse(calls.body).error.message).toBe("Invalid Host header");
+  });
+
+  it("returns 415 on non-JSON Content-Type in stateless mode and routes modern server/discover in session mode", async () => {
+    const { response: nonJsonRes, calls: nonJsonCalls } = fakeResponse();
+    const nonJsonReq = Object.assign(fakeRequest("POST", "/mcp", "plain"), {
+      headers: { host: "localhost", "content-type": "text/plain" },
+    }) as IncomingMessage;
+    await routeRequest(nonJsonReq, nonJsonRes, { ...options, buildServer: buildRealServer });
+    expect(nonJsonCalls.status).toBe(415);
+
+    const sessionStore = new SessionStore({ buildServer: buildRealServer, logger: noopLogger });
+    const sessionOptions = { ...options, buildServer: buildRealServer, sessionStore };
+    const modernDiscover = memoryExchange("POST", {
+      body: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "server/discover",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "1.0.0" },
+          },
+        },
+      },
+    });
+    modernDiscover.request.headers["mcp-protocol-version"] = "2026-07-28";
+    modernDiscover.request.headers["mcp-method"] = "server/discover";
+    await routeRequest(modernDiscover.request, modernDiscover.response, sessionOptions);
+    await modernDiscover.finished;
+    expect(modernDiscover.raw()).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(modernDiscover.raw()).not.toMatch(/mcp-session-id/i);
+    expect(sessionStore.size()).toBe(0);
   });
 });

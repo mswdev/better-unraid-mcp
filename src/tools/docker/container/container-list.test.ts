@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { GraphQLExecutor } from "../../../graphql/client.js";
 import type { DockerContainerListQuery } from "../../../types/unraid/graphql.js";
 import { DOCKER_UNAVAILABLE } from "../../_shared/errors/require-service.js";
-import { firstText, throwingExecutor } from "../../_shared/test-support.js";
-import { createDockerContainerListHandler } from "./container-list.js";
+import { captureToolConfig, firstText, throwingExecutor } from "../../_shared/test-support.js";
+import { createDockerContainerListHandler, registerDockerContainerList } from "./container-list.js";
 
 /** A full-length container id (server prefix + 64 hex chars), as the API returns it. */
 const PLEX_ID = "srv:4f9a2c7e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a";
@@ -110,5 +111,51 @@ describe("docker_container_list handler when the Docker service is unavailable",
 
     expect(result.isError).toBe(true);
     expect(firstText(result)).toContain(DOCKER_UNAVAILABLE);
+  });
+});
+
+describe("docker_container_list outputSchema", () => {
+  function declaredOutputSchema(): z.ZodType {
+    const config = captureToolConfig((server) =>
+      registerDockerContainerList(server, fakeExecutor(data)),
+    );
+    return config.outputSchema as z.ZodType;
+  }
+
+  it("validates structuredContent with populated, null-update, and empty container lists", async () => {
+    const outputSchema = declaredOutputSchema();
+    const nullableUpdate: DockerContainerListQuery = {
+      docker: {
+        containers: [{ ...data.docker.containers[0], isUpdateAvailable: null }],
+      },
+    };
+    const empty: DockerContainerListQuery = { docker: { containers: [] } };
+
+    const populatedResult = await createDockerContainerListHandler(fakeExecutor(data))({
+      response_format: "concise",
+    });
+    const nullableResult = await createDockerContainerListHandler(fakeExecutor(nullableUpdate))({
+      response_format: "detailed",
+    });
+    const emptyResult = await createDockerContainerListHandler(fakeExecutor(empty))({
+      response_format: "concise",
+    });
+
+    expect(outputSchema.safeParse(populatedResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(nullableResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(emptyResult.structuredContent).success).toBe(true);
+  });
+
+  it("rejects container entries missing required id or names", () => {
+    const outputSchema = declaredOutputSchema();
+    const { id: _dropped, ...withoutId } = data.docker.containers[0];
+
+    expect(outputSchema.safeParse({ containers: [withoutId], data_age_ms: 0 }).success).toBe(false);
+    expect(
+      outputSchema.safeParse({
+        containers: [{ ...data.docker.containers[0], names: "not-an-array" }],
+        data_age_ms: 0,
+      }).success,
+    ).toBe(false);
   });
 });

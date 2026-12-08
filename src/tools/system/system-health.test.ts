@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import {
   ParityHistoryDocument,
@@ -9,8 +10,8 @@ import {
   type UpsStatusQuery,
 } from "../../types/unraid/graphql.js";
 import { DOCKER_UNAVAILABLE } from "../_shared/errors/require-service.js";
-import { firstText, throwingExecutor } from "../_shared/test-support.js";
-import { createSystemHealthHandler } from "./system-health.js";
+import { captureToolConfig, firstText, throwingExecutor } from "../_shared/test-support.js";
+import { createSystemHealthHandler, registerSystemHealth } from "./system-health.js";
 
 /** No UPS reporting at all — the common case on servers without apcupsd. */
 const NO_UPS: UpsStatusQuery = { upsDevices: [] };
@@ -114,7 +115,10 @@ function healthyFixture(): SystemHealthQuery {
       caches: [{ name: "cache", status: "DISK_OK", temp: 40 }],
     },
     notifications: { overview: { unread: { warning: 0, alert: 0 } } },
-    docker: { containers: [{ isUpdateAvailable: false }] },
+    docker: {
+      containers: [{ names: ["/plex"], isUpdateAvailable: false, isRebuildReady: false }],
+      containerUpdateStatuses: [{ name: "plex", updateStatus: "UP_TO_DATE" }],
+    },
   };
 }
 
@@ -229,13 +233,23 @@ describe("system_health", () => {
 
   it("counts pending container updates as a warning", async () => {
     const fixture = healthyFixture();
-    fixture.docker = { containers: [{ isUpdateAvailable: true }, { isUpdateAvailable: true }] };
+    fixture.docker = {
+      containers: [
+        { names: ["/plex"], isUpdateAvailable: true, isRebuildReady: false },
+        { names: ["/sonarr"], isUpdateAvailable: true, isRebuildReady: false },
+      ],
+      containerUpdateStatuses: [
+        { name: "plex", updateStatus: "UPDATE_AVAILABLE" },
+        { name: "sonarr", updateStatus: "UPDATE_AVAILABLE" },
+      ],
+    };
     const { executor } = recordingExecutor(fixture);
     const handler = createSystemHealthHandler(executor);
 
     const result = await handler({ response_format: "concise" });
 
     expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain("2 container update(s) available");
   });
 
   it("returns per-subsystem JSON in detailed mode", async () => {
@@ -473,5 +487,184 @@ describe("system_health failure messages", () => {
 
     expect(result.isError).toBe(true);
     expect(firstText(result)).toBe("Failed to compute system health: socket hang up");
+  });
+});
+
+describe("system_health Docker update semantics", () => {
+  it("treats UP_TO_DATE containers as ok and current", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [{ names: ["/plex"], isUpdateAvailable: false, isRebuildReady: false }],
+      containerUpdateStatuses: [{ name: "/plex", updateStatus: "UP_TO_DATE" }],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: OK");
+    expect(firstText(result)).toContain("✓ docker: All container images current.");
+  });
+
+  it("treats REBUILD_READY as a warning distinct from update available", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [{ names: ["/custom"], isUpdateAvailable: false, isRebuildReady: true }],
+      containerUpdateStatuses: [{ name: "custom", updateStatus: "REBUILD_READY" }],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain("1 container(s) rebuild-ready (docker_container_update).");
+  });
+
+  it("warns when containerUpdateStatuses reports UNKNOWN", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [{ names: ["/plex"], isUpdateAvailable: false, isRebuildReady: false }],
+      containerUpdateStatuses: [{ name: "plex", updateStatus: "UNKNOWN" }],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain("1 container update status(es) unknown.");
+    expect(firstText(result)).not.toContain("All container images current");
+  });
+
+  it("does not treat null isUpdateAvailable without explicit status as current", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [{ names: ["/plex"], isUpdateAvailable: null, isRebuildReady: null }],
+      containerUpdateStatuses: [],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain("1 container update status(es) unknown.");
+    expect(firstText(result)).not.toContain("All container images current");
+  });
+
+  it("summarizes mixed UP_TO_DATE, UPDATE_AVAILABLE, REBUILD_READY, and UNKNOWN states", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [
+        { names: ["/plex"], isUpdateAvailable: false, isRebuildReady: false },
+        { names: ["/sonarr"], isUpdateAvailable: true, isRebuildReady: false },
+        { names: ["/radarr"], isUpdateAvailable: false, isRebuildReady: true },
+        { names: ["/mystery"], isUpdateAvailable: null, isRebuildReady: null },
+      ],
+      containerUpdateStatuses: [
+        { name: "plex", updateStatus: "UP_TO_DATE" },
+        { name: "sonarr", updateStatus: "UPDATE_AVAILABLE" },
+        { name: "radarr", updateStatus: "REBUILD_READY" },
+        { name: "mystery", updateStatus: "UNKNOWN" },
+      ],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain(
+      "⚠ docker: 1 container update(s) available, 1 container(s) rebuild-ready, 1 container update status(es) unknown, 1 current (docker_container_update).",
+    );
+  });
+
+  it("uses explicit containerUpdateStatuses over contradictory container booleans without double counting", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [{ names: ["/plex"], isUpdateAvailable: true, isRebuildReady: null }],
+      containerUpdateStatuses: [{ name: "plex", updateStatus: "UP_TO_DATE" }],
+    };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: OK");
+    expect(firstText(result)).toContain("✓ docker: All container images current.");
+  });
+
+  it("reports ok when no Docker containers exist", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = { containers: [], containerUpdateStatuses: [] };
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: OK");
+    expect(firstText(result)).toContain("✓ docker: No Docker containers present.");
+  });
+
+  it("handles partial Docker payloads where containerUpdateStatuses or containers are missing", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: undefined,
+      containerUpdateStatuses: [{ name: "orphan", updateStatus: "UNKNOWN" }],
+    } as unknown as SystemHealthQuery["docker"];
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain("1 container update status(es) unknown.");
+  });
+
+  it("falls back to container boolean flags when containerUpdateStatuses is omitted", async () => {
+    const fixture = healthyFixture();
+    fixture.docker = {
+      containers: [
+        { names: undefined, isUpdateAvailable: true, isRebuildReady: false },
+        { names: ["/rebuild"], isUpdateAvailable: false, isRebuildReady: true },
+        { names: ["/clean"], isUpdateAvailable: false, isRebuildReady: false },
+      ],
+      containerUpdateStatuses: undefined,
+    } as unknown as SystemHealthQuery["docker"];
+    const handler = createSystemHealthHandler(recordingExecutor(fixture).executor);
+
+    const result = await handler({ response_format: "concise" });
+
+    expect(firstText(result)).toContain("OVERALL: WARNING");
+    expect(firstText(result)).toContain(
+      "⚠ docker: 1 container update(s) available, 1 container(s) rebuild-ready, 1 current (docker_container_update).",
+    );
+  });
+});
+
+describe("system_health outputSchema", () => {
+  function declaredOutputSchema(): z.ZodType {
+    const config = captureToolConfig((server) =>
+      registerSystemHealth(server, recordingExecutor(healthyFixture()).executor),
+    );
+    return config.outputSchema as z.ZodType;
+  }
+
+  it("validates structuredContent in both healthy and degraded responses", async () => {
+    const outputSchema = declaredOutputSchema();
+    const okHandler = createSystemHealthHandler(recordingExecutor(healthyFixture()).executor);
+    const degraded = healthyFixture();
+    degraded.docker = null;
+    const warnHandler = createSystemHealthHandler(recordingExecutor(degraded).executor);
+
+    const okResult = await okHandler({ response_format: "concise" });
+    const warnResult = await warnHandler({ response_format: "detailed" });
+
+    expect(outputSchema.safeParse(okResult.structuredContent).success).toBe(true);
+    expect(outputSchema.safeParse(warnResult.structuredContent).success).toBe(true);
+  });
+
+  it("rejects an unrecognized subsystem severity", () => {
+    const outputSchema = declaredOutputSchema();
+
+    const parsed = outputSchema.safeParse({
+      overall: "ok",
+      subsystems: [{ subsystem: "array", severity: "unknown", detail: "bad" }],
+    });
+
+    expect(parsed.success).toBe(false);
   });
 });
