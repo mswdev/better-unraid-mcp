@@ -573,9 +573,9 @@ describe("routeRequest with the real SDK transport", () => {
   });
 });
 
-/** A recording logger: info lines and error messages. */
 function recordingLogger() {
   const infos: string[] = [];
+  const warns: string[] = [];
   const errors: string[] = [];
   let signalError: () => void = () => {};
   const errorLogged = new Promise<void>((resolve) => {
@@ -587,9 +587,9 @@ function recordingLogger() {
       errors.push(message);
       signalError();
     },
-    warn() {},
+    warn: (message: string) => warns.push(message),
   } as unknown as Logger;
-  return { logger, infos, errors, errorLogged };
+  return { logger, infos, warns, errors, errorLogged };
 }
 
 /** A fake node:http server: captures the request listener and scripts listen's outcome. */
@@ -672,6 +672,20 @@ describe("startHttp", () => {
 
     expect(captured.boundTo).toBe("0.0.0.0:8080");
     expect(infos).toEqual(["better-unraid-mcp ready (http transport on 0.0.0.0:8080/mcp)"]);
+  });
+
+  it("logs nothing beyond readiness when the listener answers GET /healthz", async () => {
+    const { logger, infos, warns, errors } = recordingLogger();
+    const { factory, captured } = fakeHttpServer("listening");
+    await startHttp({ ...options, logger }, factory);
+    const { response, calls } = fakeResponse();
+
+    captured.listener?.(healthRequest("GET"), response);
+    await vi.waitFor(() => expect(calls.status).toBe(200));
+
+    expect(infos).toEqual(["better-unraid-mcp ready (http transport on 127.0.0.1:0/mcp)"]);
+    expect(warns).toEqual([]);
+    expect(errors).toEqual([]);
   });
 
   it("rejects and clears session sweeper and dispatcher when bind fails", async () => {
