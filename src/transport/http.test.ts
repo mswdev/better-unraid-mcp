@@ -151,7 +151,7 @@ describe("routeRequest", () => {
 
     await routeRequest(fakeRequest("GET", "/mcp"), response, options);
 
-    expect(calls.headers["content-type"]).toBe("application/json");
+    expect(calls.headers).toEqual({ "content-type": "application/json", allow: "POST" });
     expect(JSON.parse(calls.body)).toEqual({
       jsonrpc: "2.0",
       error: { code: -32000, message: "Method not allowed" },
