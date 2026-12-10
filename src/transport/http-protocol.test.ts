@@ -9,6 +9,7 @@ import { LiveResourceHub } from "../resources/live-resources.js";
 import { buildServer } from "../server.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
+import { AuthFailureTracker } from "./auth-failures.js";
 import { startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
 
@@ -61,7 +62,12 @@ function fakeGraphql(): { client: GraphQLExecutor; calls: Array<{ variables: unk
 }
 
 async function startRealHttpHarness(
-  options: { sessions?: boolean; allowedHosts?: string[]; bearerToken?: string } = {},
+  options: {
+    sessions?: boolean;
+    allowedHosts?: string[];
+    bearerToken?: string;
+    now?: () => number;
+  } = {},
 ) {
   const { feed, subs } = fakeFeed();
   const { client, calls } = fakeGraphql();
@@ -100,6 +106,7 @@ async function startRealHttpHarness(
       host: "127.0.0.1",
       allowedHosts: options.allowedHosts,
       bearerToken: options.bearerToken,
+      authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
       sessionStore,
       liveHub,
       logger: noopLogger,
@@ -139,6 +146,19 @@ function modernMeta(capabilities: Record<string, unknown> = {}) {
     "io.modelcontextprotocol/clientCapabilities": capabilities,
     "io.modelcontextprotocol/clientInfo": { name: "wire-client", version: "1.0.0" },
   };
+}
+
+function postDiscover(baseUrl: URL, extraHeaders: Record<string, string>): Promise<Response> {
+  return fetch(baseUrl, {
+    method: "POST",
+    headers: modernHeaders({ "mcp-method": "server/discover", ...extraHeaders }),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: { _meta: modernMeta() },
+    }),
+  });
 }
 
 describe("HTTP 2026-07-28 protocol integration", () => {
@@ -266,6 +286,33 @@ describe("HTTP 2026-07-28 protocol integration", () => {
         body: "x".repeat(1_050_000),
       });
       expect(huge.status).toBe(413);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("throttles repeated wrong tokens on the wire while missing credentials get 401 and the valid token works", async () => {
+    const server = await startRealHttpHarness({ bearerToken: "top-secret-token", now: () => 0 });
+    try {
+      const wrongToken = { authorization: "Bearer wrong-token" };
+      const wrongStatuses: number[] = [];
+
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        wrongStatuses.push((await postDiscover(server.baseUrl, wrongToken)).status);
+      }
+      const throttled = await postDiscover(server.baseUrl, wrongToken);
+      const missing = await postDiscover(server.baseUrl, {});
+      const valid = await postDiscover(server.baseUrl, {
+        authorization: "Bearer top-secret-token",
+      });
+
+      expect(wrongStatuses).toEqual(Array(10).fill(401));
+      expect(throttled.status).toBe(429);
+      expect(throttled.headers.get("retry-after")).toBe("60");
+      expect(((await throttled.json()) as { error: { code: number } }).error.code).toBe(-32000);
+      expect(missing.status).toBe(401);
+      expect(missing.headers.get("www-authenticate")).toBe("Bearer");
+      expect(valid.status).toBe(200);
     } finally {
       await server.close();
     }

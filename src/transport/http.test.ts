@@ -4,6 +4,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AUTH_FAILURE_SWEEP_INTERVAL_MS,
+  AUTH_FAILURE_WINDOW_MS,
+  AuthFailureTracker,
+} from "./auth-failures.js";
+import {
   type HttpServerFactory,
   type HttpTransportOptions,
   readJsonBody,
@@ -53,7 +58,7 @@ function fakeResponse() {
   return { response: response as unknown as ServerResponse, calls };
 }
 
-const noopLogger = { error() {}, info() {} } as unknown as Logger;
+const noopLogger = { error() {}, info() {}, warn() {} } as unknown as Logger;
 
 /** Stands in for a server factory that fails: the handler must answer 500, not crash. */
 function failingBuildServer(): McpServer {
@@ -65,6 +70,7 @@ const options: HttpTransportOptions = {
   port: 0,
   host: "127.0.0.1",
   logger: noopLogger,
+  authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
 };
 
 describe("requestPath", () => {
@@ -210,12 +216,16 @@ function fakeAuthedRequest(headers: Record<string, string>, body = "{}"): Incomi
 }
 
 describe("routeRequest bearer auth", () => {
-  const authedOptions: HttpTransportOptions = { ...options, bearerToken: "expected-token" };
+  const authedOptions = (): HttpTransportOptions => ({
+    ...options,
+    bearerToken: "expected-token",
+    authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
+  });
 
   it("rejects a request with no Authorization header", async () => {
     const { response, calls } = fakeResponse();
 
-    await routeRequest(fakeAuthedRequest({}), response, authedOptions);
+    await routeRequest(fakeAuthedRequest({}), response, authedOptions());
 
     expect(calls.status).toBe(401);
     expect(calls.body).toContain("Unauthorized");
@@ -227,7 +237,7 @@ describe("routeRequest bearer auth", () => {
     await routeRequest(
       fakeAuthedRequest({ authorization: "Bearer wrong-token" }),
       response,
-      authedOptions,
+      authedOptions(),
     );
 
     expect(calls.status).toBe(401);
@@ -236,7 +246,11 @@ describe("routeRequest bearer auth", () => {
   it("rejects a non-bearer scheme", async () => {
     const { response, calls } = fakeResponse();
 
-    await routeRequest(fakeAuthedRequest({ authorization: "Basic abc" }), response, authedOptions);
+    await routeRequest(
+      fakeAuthedRequest({ authorization: "Basic abc" }),
+      response,
+      authedOptions(),
+    );
 
     expect(calls.status).toBe(401);
   });
@@ -247,7 +261,7 @@ describe("routeRequest bearer auth", () => {
     await routeRequest(
       fakeAuthedRequest({ authorization: "Bearer expected-token" }),
       response,
-      authedOptions,
+      authedOptions(),
     );
 
     expect(calls.status).not.toBe(401);
@@ -261,7 +275,7 @@ describe("routeRequest bearer auth", () => {
   ])("accepts the bearer scheme in any letter case and spacing: %j", async (authorization) => {
     const { response, calls } = fakeResponse();
 
-    await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions);
+    await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions());
 
     expect(calls.status).not.toBe(401);
   });
@@ -281,7 +295,7 @@ describe("routeRequest bearer auth", () => {
     async (authorization) => {
       const { response, calls } = fakeResponse();
 
-      await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions);
+      await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions());
 
       expect(calls.status).toBe(401);
     },
@@ -849,5 +863,317 @@ describe("routeRequest Host guard and modern/legacy separation", () => {
     expect(modernDiscover.raw()).toMatch(/^HTTP\/1\.1 200 OK/);
     expect(modernDiscover.raw()).not.toMatch(/mcp-session-id/i);
     expect(sessionStore.size()).toBe(0);
+  });
+});
+
+interface CapturedLogCall {
+  level: string;
+  args: unknown[];
+}
+
+function capturingLogger() {
+  const calls: CapturedLogCall[] = [];
+  const captureAt =
+    (level: string) =>
+    (...args: unknown[]) => {
+      calls.push({ level, args });
+    };
+  const logger = {
+    debug: captureAt("debug"),
+    info: captureAt("info"),
+    warn: captureAt("warn"),
+    error: captureAt("error"),
+  } as unknown as Logger;
+  return { logger, calls };
+}
+
+const LIMITED_TOKEN = "expected-token";
+const THROTTLED_ADDRESS = "10.0.0.1";
+const LIMIT_SUMMARY_MESSAGE = "HTTP authentication failures in the last window";
+
+function limitedOptions(clock: { nowMs: number }) {
+  const { logger, calls } = capturingLogger();
+  const authFailures = new AuthFailureTracker({ logger, now: () => clock.nowMs });
+  const limited: HttpTransportOptions = {
+    ...options,
+    bearerToken: LIMITED_TOKEN,
+    logger,
+    authFailures,
+  };
+  return { limited, calls, authFailures };
+}
+
+function requestFromAddress(
+  remoteAddress: string | undefined,
+  headers: Record<string, string>,
+): IncomingMessage {
+  return Object.assign(fakeRequest("POST", "/mcp", "{}"), {
+    headers,
+    socket: { remoteAddress },
+  }) as IncomingMessage;
+}
+
+async function sendFromAddress(
+  routeOptions: HttpTransportOptions,
+  remoteAddress: string | undefined,
+  headers: Record<string, string>,
+) {
+  const { response, calls } = fakeResponse();
+  await routeRequest(requestFromAddress(remoteAddress, headers), response, routeOptions);
+  return calls;
+}
+
+async function sendWrongTokens(
+  routeOptions: HttpTransportOptions,
+  remoteAddress: string | undefined,
+  count: number,
+): Promise<number[]> {
+  const statuses: number[] = [];
+  for (let attempt = 0; attempt < count; attempt += 1) {
+    const calls = await sendFromAddress(routeOptions, remoteAddress, {
+      authorization: "Bearer wrong-token",
+    });
+    statuses.push(calls.status);
+  }
+  return statuses;
+}
+
+function summaryFields(calls: CapturedLogCall[]): unknown[] {
+  return calls.filter((call) => call.args[1] === LIMIT_SUMMARY_MESSAGE).map((call) => call.args[0]);
+}
+
+describe("routeRequest failed-authentication limits", () => {
+  it("answers the first ten wrong credentials from a source with 401 and the eleventh with 429", async () => {
+    const { limited } = limitedOptions({ nowMs: 0 });
+
+    const statuses = await sendWrongTokens(limited, THROTTLED_ADDRESS, 11);
+
+    expect(statuses).toEqual([...Array(10).fill(401), 429]);
+  });
+
+  it("answers a throttled source with 429, Retry-After and a JSON-RPC error body", async () => {
+    const clock = { nowMs: 0 };
+    const { limited } = limitedOptions(clock);
+    await sendWrongTokens(limited, THROTTLED_ADDRESS, 10);
+
+    clock.nowMs = 1;
+    const calls = await sendFromAddress(limited, THROTTLED_ADDRESS, {
+      authorization: "Basic d3Jvbmc=",
+    });
+
+    expect(calls.status).toBe(429);
+    expect(calls.headers).toEqual({ "content-type": "application/json", "retry-after": "60" });
+    expect(JSON.parse(calls.body)).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32000, message: "Too many failed authentication attempts; retry later" },
+      id: null,
+    });
+  });
+
+  it("answers a request without credentials with the usual 401 even when its source is throttled", async () => {
+    const clock = { nowMs: 0 };
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    await sendWrongTokens(limited, THROTTLED_ADDRESS, 11);
+
+    const calls = await sendFromAddress(limited, THROTTLED_ADDRESS, {});
+    clock.nowMs = AUTH_FAILURE_WINDOW_MS;
+    authFailures.sweep();
+
+    expect(calls.status).toBe(401);
+    expect(calls.headers).toEqual({
+      "content-type": "application/json",
+      "www-authenticate": "Bearer",
+    });
+    expect(JSON.parse(calls.body)).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32001, message: "Unauthorized: missing or invalid bearer token" },
+      id: null,
+    });
+    expect(summaryFields(logCalls)).toEqual([
+      { source: THROTTLED_ADDRESS, missing: 1, invalid: 10, throttled: 1, windowSeconds: 60 },
+    ]);
+  });
+
+  it("never limits the valid token, even from a throttled source", async () => {
+    const clock = { nowMs: 0 };
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    const realOptions = { ...limited, buildServer: buildRealServer };
+    await sendWrongTokens(realOptions, undefined, 11);
+    const exchange = memoryExchange("POST", { body: initializeRequest });
+    exchange.request.headers.authorization = `Bearer ${LIMITED_TOKEN}`;
+
+    await routeRequest(exchange.request, exchange.response, realOptions);
+    await exchange.finished;
+    const stillThrottled = await sendWrongTokens(realOptions, undefined, 1);
+    clock.nowMs = AUTH_FAILURE_WINDOW_MS;
+    authFailures.sweep();
+
+    expect(exchange.raw()).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(stillThrottled).toEqual([429]);
+    expect(summaryFields(logCalls)).toEqual([
+      { source: "unknown", missing: 0, invalid: 10, throttled: 2, windowSeconds: 60 },
+    ]);
+  });
+
+  it("counts each socket address on its own", async () => {
+    const { limited } = limitedOptions({ nowMs: 0 });
+    await sendWrongTokens(limited, THROTTLED_ADDRESS, 11);
+
+    const otherAddress = await sendWrongTokens(limited, "10.0.0.2", 1);
+
+    expect(otherAddress).toEqual([401]);
+  });
+
+  it("keys on the socket address and ignores a changing X-Forwarded-For header", async () => {
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const statuses: number[] = [];
+
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      const calls = await sendFromAddress(limited, THROTTLED_ADDRESS, {
+        authorization: "Bearer wrong-token",
+        "x-forwarded-for": `203.0.113.${attempt}`,
+      });
+      statuses.push(calls.status);
+    }
+
+    expect(statuses).toEqual([...Array(10).fill(401), 429]);
+  });
+
+  it("logs the first failure with the socket address, the kind and the raw forwarded-for value", async () => {
+    const { limited, calls: logCalls } = limitedOptions({ nowMs: 0 });
+
+    await sendFromAddress(limited, THROTTLED_ADDRESS, {
+      authorization: "Bearer wrong-token",
+      "x-forwarded-for": "203.0.113.9, 10.0.0.1",
+    });
+
+    expect(logCalls).toEqual([
+      {
+        level: "warn",
+        args: [
+          {
+            source: THROTTLED_ADDRESS,
+            kind: "invalid credential",
+            unverifiedClientForwardedFor: "203.0.113.9, 10.0.0.1",
+          },
+          "HTTP authentication failed",
+        ],
+      },
+    ]);
+  });
+
+  it("logs a placeholder source for a request without a socket address or headers", async () => {
+    const { limited, calls: logCalls } = limitedOptions({ nowMs: 0 });
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(fakeRequest("POST", "/mcp", "{}"), response, limited);
+
+    expect(calls.status).toBe(401);
+    expect(logCalls.map((call) => call.args[0])).toEqual([
+      { source: "unknown", kind: "missing credential" },
+    ]);
+  });
+
+  it("never logs the presented credential, the configured token or the Authorization header", async () => {
+    const clock = { nowMs: 0 };
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    const presented = "presented-secret-credential";
+
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      await sendFromAddress(limited, THROTTLED_ADDRESS, {
+        authorization: `Bearer ${presented}`,
+        "x-forwarded-for": "203.0.113.9",
+      });
+    }
+    await sendFromAddress(limited, THROTTLED_ADDRESS, { authorization: `Basic ${presented}` });
+    await sendFromAddress(limited, THROTTLED_ADDRESS, { authorization: LIMITED_TOKEN });
+    clock.nowMs = AUTH_FAILURE_WINDOW_MS;
+    authFailures.sweep();
+    const logged = JSON.stringify(logCalls);
+
+    expect(logCalls).toHaveLength(2);
+    expect(logged).not.toContain(presented);
+    expect(logged).not.toContain(LIMITED_TOKEN);
+    expect(logged).not.toMatch(/bearer|basic|authorization/i);
+  });
+
+  it("neither limits nor logs anything when no bearer token is configured", async () => {
+    const clock = { nowMs: 0 };
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    const unauthenticated = { ...limited, bearerToken: undefined };
+
+    const statuses = await sendWrongTokens(unauthenticated, THROTTLED_ADDRESS, 11);
+    clock.nowMs = AUTH_FAILURE_WINDOW_MS;
+    authFailures.sweep();
+
+    expect(statuses).not.toContain(401);
+    expect(statuses).not.toContain(429);
+    expect(logCalls.filter((call) => call.level === "warn")).toEqual([]);
+  });
+});
+
+describe("startHttp failed-authentication sweeper", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("summarises ended authentication windows on every interval when a bearer token is set", async () => {
+    vi.useFakeTimers();
+    const clock = { nowMs: 0 };
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    const { factory } = fakeHttpServer("listening");
+    await startHttp(limited, factory);
+
+    authFailures.record({ source: THROTTLED_ADDRESS, kind: "invalid" });
+    clock.nowMs += AUTH_FAILURE_WINDOW_MS;
+    await vi.advanceTimersByTimeAsync(AUTH_FAILURE_SWEEP_INTERVAL_MS);
+    const summariesAfterFirstSweep = summaryFields(logCalls).length;
+    authFailures.record({ source: THROTTLED_ADDRESS, kind: "missing" });
+    clock.nowMs += AUTH_FAILURE_WINDOW_MS;
+    await vi.advanceTimersByTimeAsync(AUTH_FAILURE_SWEEP_INTERVAL_MS);
+
+    expect(AUTH_FAILURE_SWEEP_INTERVAL_MS).toBe(60_000);
+    expect(summariesAfterFirstSweep).toBe(1);
+    expect(summaryFields(logCalls)).toEqual([
+      { source: THROTTLED_ADDRESS, missing: 0, invalid: 1, throttled: 0, windowSeconds: 60 },
+      { source: THROTTLED_ADDRESS, missing: 1, invalid: 0, throttled: 0, windowSeconds: 60 },
+    ]);
+  });
+
+  it("does not let the authentication sweeper keep the process alive", async () => {
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const { factory } = fakeHttpServer("listening");
+    const activeTimers = () =>
+      process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+    const timersBefore = activeTimers();
+
+    const handle = await startHttp(limited, factory);
+    const timersWhileRunning = activeTimers();
+    await handle.close();
+
+    expect(timersWhileRunning).toBe(timersBefore);
+  });
+
+  it("schedules one sweeper with a bearer token and clears it on close", async () => {
+    vi.useFakeTimers();
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const { factory } = fakeHttpServer("listening");
+
+    const handle = await startHttp(limited, factory);
+    const timersWhileRunning = vi.getTimerCount();
+    await handle.close();
+
+    expect(timersWhileRunning).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears the authentication sweeper when bind fails", async () => {
+    vi.useFakeTimers();
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const { factory } = fakeHttpServer(new Error("EADDRINUSE"));
+
+    await expect(startHttp(limited, factory)).rejects.toThrow("EADDRINUSE");
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

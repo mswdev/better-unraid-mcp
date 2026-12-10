@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   type NodeMcpRequestHandler,
@@ -16,6 +15,13 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { LiveResourceHub } from "../resources/live-resources.js";
+import {
+  AUTH_FAILURE_SWEEP_INTERVAL_MS,
+  type AuthFailureKind,
+  type AuthFailureTracker,
+  describeAuthFailure,
+} from "./auth-failures.js";
+import { authorizeRequest } from "./authorization.js";
 import { answerHealthCheck, HEALTH_CHECK_PATH } from "./health-check.js";
 import { isAllowedHost } from "./host-guard.js";
 import { SESSION_SWEEP_INTERVAL_MS, type SessionStore } from "./http-sessions.js";
@@ -29,14 +35,15 @@ const STATUS_FORBIDDEN = 403;
 const STATUS_NOT_FOUND = 404;
 const STATUS_METHOD_NOT_ALLOWED = 405;
 const STATUS_PAYLOAD_TOO_LARGE = 413;
+const STATUS_TOO_MANY_REQUESTS = 429;
 const STATUS_SERVER_ERROR = 500;
 const JSON_RPC_PARSE_ERROR = -32700;
 const JSON_RPC_INTERNAL_ERROR = -32603;
 const JSON_RPC_UNAUTHORIZED = -32001;
 const JSON_RPC_FORBIDDEN = -32000;
 const JSON_RPC_METHOD_NOT_ALLOWED = -32000;
+const JSON_RPC_TOO_MANY_REQUESTS = -32000;
 const MAX_BODY_BYTES = 1_000_000;
-const BEARER_AUTHORIZATION_PATTERN = /^bearer +(\S.*)$/i;
 const STATELESS_MCP_METHODS: readonly string[] = ["POST"];
 const SESSION_MCP_METHODS: readonly string[] = ["POST", "GET", "DELETE"];
 
@@ -47,6 +54,7 @@ export interface HttpTransportOptions {
   host: string;
   allowedHosts?: string[];
   bearerToken?: string;
+  authFailures: AuthFailureTracker;
   /** When present, 2025-era requests route through stateful MCP sessions alongside stateless 2026-07-28. */
   sessionStore?: SessionStore;
   liveHub?: LiveResourceHub;
@@ -70,6 +78,8 @@ export type HttpServerFactory = (
 export interface HttpServerHandle {
   close(): Promise<void>;
 }
+
+type Sweeper = ReturnType<typeof setInterval>;
 
 interface HttpDispatcher {
   modernNodeHandler: NodeMcpRequestHandler;
@@ -139,28 +149,6 @@ function writeJsonRpcError(
   response.writeHead(details.status, { "content-type": "application/json" }).end(body);
 }
 
-function tokensMatch(provided: string, expected: string): boolean {
-  const providedDigest = createHash("sha256").update(provided).digest();
-  const expectedDigest = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(providedDigest, expectedDigest);
-}
-
-function extractBearerToken(request: IncomingMessage): string | undefined {
-  const header = request.headers?.authorization;
-  if (typeof header !== "string") {
-    return undefined;
-  }
-  return BEARER_AUTHORIZATION_PATTERN.exec(header)?.[1];
-}
-
-function isAuthorized(request: IncomingMessage, expectedToken: string | undefined): boolean {
-  if (expectedToken === undefined) {
-    return true;
-  }
-  const provided = extractBearerToken(request);
-  return provided !== undefined && tokensMatch(provided, expectedToken);
-}
-
 function writeUnauthorized(response: ServerResponse): void {
   const body = JSON.stringify({
     jsonrpc: "2.0",
@@ -176,6 +164,36 @@ function writeUnauthorized(response: ServerResponse): void {
       "www-authenticate": "Bearer",
     })
     .end(body);
+}
+
+function writeTooManyAuthFailures(response: ServerResponse, retryAfterSeconds: number): void {
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    error: {
+      code: JSON_RPC_TOO_MANY_REQUESTS,
+      message: "Too many failed authentication attempts; retry later",
+    },
+    id: null,
+  });
+  response
+    .writeHead(STATUS_TOO_MANY_REQUESTS, {
+      "content-type": "application/json",
+      "retry-after": String(retryAfterSeconds),
+    })
+    .end(body);
+}
+
+function rejectUnauthenticated(
+  request: IncomingMessage,
+  response: ServerResponse,
+  failure: { kind: AuthFailureKind; authFailures: AuthFailureTracker },
+): void {
+  const verdict = failure.authFailures.record(describeAuthFailure(request, failure.kind));
+  if (verdict.throttled) {
+    writeTooManyAuthFailures(response, verdict.retryAfterSeconds);
+    return;
+  }
+  writeUnauthorized(response);
 }
 
 function writeMethodNotAllowed(response: ServerResponse, allowedMethods: readonly string[]): void {
@@ -337,8 +355,12 @@ async function routeMcpRequest(
     });
     return;
   }
-  if (!isAuthorized(request, options.bearerToken)) {
-    writeUnauthorized(response);
+  const authorization = authorizeRequest(request, options.bearerToken);
+  if (authorization.kind !== "authorized") {
+    rejectUnauthenticated(request, response, {
+      kind: authorization.kind,
+      authFailures: options.authFailures,
+    });
     return;
   }
   await dispatchMcpRequest(request, response, options);
@@ -375,17 +397,39 @@ function closeHttpServer(httpServer: HttpServerLike): Promise<void> {
   });
 }
 
+function startSweeper(sweep: () => void, intervalMs: number): Sweeper {
+  const sweeper = setInterval(sweep, intervalMs);
+  sweeper.unref();
+  return sweeper;
+}
+
+function startSweepers(options: HttpTransportOptions): Sweeper[] {
+  const { sessionStore, authFailures } = options;
+  const sweepers: Sweeper[] = [];
+  if (sessionStore) {
+    sweepers.push(startSweeper(() => sessionStore.sweep(), SESSION_SWEEP_INTERVAL_MS));
+  }
+  if (options.bearerToken !== undefined) {
+    sweepers.push(startSweeper(() => authFailures.sweep(), AUTH_FAILURE_SWEEP_INTERVAL_MS));
+  }
+  return sweepers;
+}
+
+function stopSweepers(sweepers: readonly Sweeper[]): void {
+  for (const sweeper of sweepers) {
+    clearInterval(sweeper);
+  }
+}
+
 function buildServerHandle(input: {
   options: HttpTransportOptions;
   httpServer: HttpServerLike;
-  sweeper?: ReturnType<typeof setInterval>;
+  sweepers: readonly Sweeper[];
   dispatcher: HttpDispatcher;
 }): HttpServerHandle {
   return {
     close: async () => {
-      if (input.sweeper) {
-        clearInterval(input.sweeper);
-      }
+      stopSweepers(input.sweepers);
       dispatcherCache.delete(input.options);
       await input.dispatcher.close();
       await closeHttpServer(input.httpServer);
@@ -420,14 +464,9 @@ export function startHttp(
   const dispatcher = getDispatcher(options);
   return new Promise((resolve, reject) => {
     const httpServer = createHttpServer(createRequestListener(options));
-    const sweeper = options.sessionStore
-      ? setInterval(() => options.sessionStore?.sweep(), SESSION_SWEEP_INTERVAL_MS)
-      : undefined;
-    sweeper?.unref?.();
+    const sweepers = startSweepers(options);
     httpServer.on("error", (error) => {
-      if (sweeper) {
-        clearInterval(sweeper);
-      }
+      stopSweepers(sweepers);
       dispatcherCache.delete(options);
       void dispatcher.close();
       options.logger.error({ err: error }, "HTTP server error");
@@ -437,7 +476,7 @@ export function startHttp(
       options.logger.info(
         `better-unraid-mcp ready (http transport on ${options.host}:${options.port}${MCP_PATH})`,
       );
-      resolve(buildServerHandle({ options, httpServer, sweeper, dispatcher }));
+      resolve(buildServerHandle({ options, httpServer, sweepers, dispatcher }));
     });
   });
 }
