@@ -8,8 +8,8 @@ See @README.md for project overview and @package.json for available commands.
 
 ## Quick Reference
 
-**Core Rules:**
-- @.claude/rules/code-style.md — Naming, complexity limits, documentation
+**Core Rules** (always loaded):
+- @.claude/rules/code-style.md — Naming, complexity limits
 - @.claude/rules/testing.md — Test structure, what to test, quality gates
 - @.claude/rules/security.md — Security requirements
 - @.claude/rules/file-organization.md — Directory structure, file caps, dependency direction
@@ -57,35 +57,56 @@ better-unraid-mcp is a standalone TypeScript MCP server (npm/`npx`) that exposes
 Before approving any PR, verify:
 - [ ] **Can I understand every method without reading its callees?** If no, the names need work.
 - [ ] **There are NO MAGIC NUMBERS**
-- [ ] **Is every method <= 25 lines?** NO EXCEPTIONS.
-- [ ] **Is nesting <= 2 levels deep?** Extract if not.
+- [ ] **Is every logic method ≤ 25 lines?** NO EXCEPTIONS.
+- [ ] **Is nesting ≤ 2 levels deep?** Extract if not.
+- [ ] **Does every method take ≤ 3 parameters (using named parameter objects rather than tuple-packing)?**
 - [ ] **Does each class have a single, obvious responsibility?**
 - [ ] **Are there tests for every decision point in the logic?**
 - [ ] **Is there any cleverness that should be replaced with clarity?**
 - [ ] **Would a new teammate understand this in 5 minutes?**
 - [ ] **Do new API endpoints have input validation schemas?**
-- [ ] **Do all exported functions/methods/classes have JSDoc documentation?**
+- [ ] **Are there zero comments, JSDoc blocks, or ticket numbers in code?**
 - [ ] **Do route handlers and service methods log their outcomes?**
 - [ ] **Do all catch blocks capture errors to the error monitoring service?**
 
 ## 4. Infrastructure & Services
 
-| Service | Purpose | Status |
-|---------|---------|--------|
-| Unraid GraphQL API | Data source (the Unraid server's `/graphql` endpoint) | Active |
-| npm registry | Distribution (published as `better-unraid-mcp` for `npx`) | Active |
-| GitHub Actions | CI and AI assistants/reviewers | Active |
+| Service | Purpose |
+|---------|---------|
+| Unraid GraphQL API | Data source (the Unraid server's `/graphql` endpoint) |
+| npm registry | Distribution (published as `better-unraid-mcp` for `npx`) |
+| GitHub Actions | CI and AI assistants/reviewers |
 
-## 5. Git Workflow
+## 5. Logging & Error Monitoring
 
-**Branch naming:** `feature/{ticket}-{short-description}` (e.g., `feature/123-user-auth`); branches are cut off `develop`.
-**Commit messages:** Conventional commits, one logical change per commit.
-**Always use feature branches + PRs.** NEVER commit directly to `main` or `develop`.
-**ALWAYS draft PRs into `develop`** (`gh pr create --draft --base develop`). The author decides when to mark "Ready for review."
-**PR description:** Describe what changed and why, list affected files.
+- **Use the project logger** (`src/logging.ts`) — NEVER `console.*` in server code. The logger writes to stderr because stdout carries the MCP stdio protocol. CLI commands that print a report for a person (`src/cli/`) are the only exception.
+- **NEVER log sensitive data** — API keys, tokens, passwords, session objects
+- **Logging is mandatory** — every tool handler, transport handler, and service method must log its outcome (success, not-found, error). Match the patterns in existing handlers.
+- **Error reporting is mandatory** — this project has no external error monitoring service, so every catch block at a handler or transport boundary must report the error through the project logger. Never swallow errors silently.
 
-## 6. AI-Specific Instructions
+## 6. Git Workflow
 
+- **Branch naming:** `feature/{ticket}-{short-description}` (e.g., `feature/123-user-auth`); branches are cut off `develop`.
+- **Commit messages:** Conventional commits, one logical change per commit.
+- **Always use feature branches + PRs.** NEVER commit directly to `main` or `develop`.
+- **ALWAYS draft PRs into `develop`** (`gh pr create --draft --base develop`). The author decides when to mark "Ready for review."
+- **PR description:** Describe what changed and why, list affected files.
+
+## 7. Code Intelligence
+
+Prefer LSP over Grep/Read for code navigation — it's faster, precise, and avoids reading entire files:
+- `workspaceSymbol` to find where something is defined
+- `findReferences` to see all usages across the codebase
+- `goToDefinition` / `goToImplementation` to jump to source
+- `hover` for type info without reading the file
+
+Use Grep only when LSP isn't available or for text/pattern searches (comments, strings, config).
+
+After writing or editing code, check LSP diagnostics and fix errors before proceeding.
+
+## 8. AI-Specific Instructions
+
+- **Never edit `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or any file under `.claude/rules/` without asking the owner first and getting explicit permission.**
 - **Read and ingest before you edit.** Always read relevant source files before proposing changes. NEVER speculate about code you haven't inspected.
 - **These rules are authoritative over observed codebase patterns.** If existing code violates a rule in this document or `.claude/rules/`, that is technical debt — not a convention to follow. Never justify bad practices because you see them elsewhere in the repo. When in doubt, follow the rules, not the code.
 - **Follow existing design patterns that comply with these rules.** Study the relevant package and match the established architecture, file placement, and naming. If a convention exists and does not violate these rules, use it. If you have a clear technical reason to deviate, explain the rationale.

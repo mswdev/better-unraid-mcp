@@ -3,9 +3,9 @@
 ## Method Size & Complexity
 
 These are **hard limits**, not guidelines:
-- **MAXIMUM 25 lines per method** (excluding blank lines and closing braces).
+- **MAXIMUM 25 lines per method** (excluding blank lines and closing braces) — applies to logic-bearing code: service methods, processors, utility functions, event handlers, and backend route handlers.
 - **MAXIMUM 2 levels of control flow nesting** per method. If you need a third level, extract a method.
-- **MAXIMUM 3 parameters** per method. Beyond that, introduce a parameter object or rethink the design.
+- **MAXIMUM 3 parameters** per method. Beyond that, introduce a named parameter object or rethink the design — never pack unrelated values into an anonymous tuple or array just to bypass the parameter count.
 
 ## YOU MUST USE EARLY RETURNS OVER DEEP NESTING
 
@@ -30,21 +30,11 @@ Names should be **descriptive and unambiguous**. A reader should never have to l
 - **One export per file** for classes/processors; named exports for utils/types.
 - **NO MAGIC NUMBERS EVER** — ALWAYS EXTRACT TO A NAMED CONSTANT.
 
-## Code Documentation & Comments
+## Comments
 
-All code must include clear, human-readable documentation. Comments should be written so that a junior-level developer or higher can understand what is being done and why.
-
-**JSDoc/TSDoc is required on all exported functions, methods, classes, and interfaces.** IDEs parse these for tooltips and autocomplete, and they support future automated API documentation generation (TypeDoc, API Extractor, etc.).
-
-**Required JSDoc tags:**
-- `@param` — every parameter with its purpose and constraints
-- `@returns` — what the function returns and under what conditions
-- `@throws` — any exceptions the function may throw
-- `@example` — usage example for non-trivial functions
-- `@see` — cross-reference related functions or docs
-- `@deprecated` — mark deprecated code with migration path
-
-**Inline comments** should explain "why," not "what." Comment business logic, workarounds, edge cases, and non-obvious decisions — not obvious code.
+- Don't write comments or JSDoc in any file. Names, types, and tests explain the code, and the reason for a change goes in the commit message. Comments go stale and later sessions follow them over the code.
+- Tool directives such as `biome-ignore`, `@ts-expect-error`, and linter-required unsafe/FFI invariant markers (such as `// SAFETY:`) are not comments.
+- Never put a ticket number in code.
 
 ## Linting
 
