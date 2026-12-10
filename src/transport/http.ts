@@ -27,15 +27,18 @@ const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_FORBIDDEN = 403;
 const STATUS_NOT_FOUND = 404;
+const STATUS_METHOD_NOT_ALLOWED = 405;
 const STATUS_PAYLOAD_TOO_LARGE = 413;
 const STATUS_SERVER_ERROR = 500;
 const JSON_RPC_PARSE_ERROR = -32700;
 const JSON_RPC_INTERNAL_ERROR = -32603;
 const JSON_RPC_UNAUTHORIZED = -32001;
 const JSON_RPC_FORBIDDEN = -32000;
+const JSON_RPC_METHOD_NOT_ALLOWED = -32000;
 const MAX_BODY_BYTES = 1_000_000;
 const BEARER_AUTHORIZATION_PATTERN = /^bearer +(\S.*)$/i;
-const SESSION_METHODS = new Set(["POST", "GET", "DELETE"]);
+const STATELESS_MCP_METHODS: readonly string[] = ["POST"];
+const SESSION_MCP_METHODS: readonly string[] = ["POST", "GET", "DELETE"];
 
 /** Options controlling the Streamable HTTP server (modern 2026-07-28 + legacy fallback/sessions). */
 export interface HttpTransportOptions {
@@ -78,8 +81,8 @@ const dispatcherCache = new WeakMap<HttpTransportOptions, HttpDispatcher>();
 /** Thrown when a request body exceeds the configured size limit. */
 export class PayloadTooLargeError extends Error {}
 
-function isSupportedMethod(method: string | undefined, sessions: boolean): boolean {
-  return sessions ? SESSION_METHODS.has(method ?? "") : method === "POST";
+function servedMcpMethods(options: HttpTransportOptions): readonly string[] {
+  return options.sessionStore ? SESSION_MCP_METHODS : STATELESS_MCP_METHODS;
 }
 
 /**
@@ -171,6 +174,20 @@ function writeUnauthorized(response: ServerResponse): void {
     .writeHead(STATUS_UNAUTHORIZED, {
       "content-type": "application/json",
       "www-authenticate": "Bearer",
+    })
+    .end(body);
+}
+
+function writeMethodNotAllowed(response: ServerResponse, allowedMethods: readonly string[]): void {
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    error: { code: JSON_RPC_METHOD_NOT_ALLOWED, message: "Method not allowed" },
+    id: null,
+  });
+  response
+    .writeHead(STATUS_METHOD_NOT_ALLOWED, {
+      "content-type": "application/json",
+      allow: allowedMethods.join(", "),
     })
     .end(body);
 }
@@ -295,8 +312,7 @@ export async function routeRequest(
     answerHealthCheck(request, response);
     return;
   }
-  const sessions = options.sessionStore !== undefined;
-  if (path !== MCP_PATH || !isSupportedMethod(request.method, sessions)) {
+  if (path !== MCP_PATH) {
     writeNotFound(response);
     return;
   }
@@ -308,6 +324,11 @@ async function routeMcpRequest(
   response: ServerResponse,
   options: HttpTransportOptions,
 ): Promise<void> {
+  const servedMethods = servedMcpMethods(options);
+  if (!servedMethods.includes(request.method ?? "")) {
+    writeMethodNotAllowed(response, servedMethods);
+    return;
+  }
   if (!isAllowedHost(request.headers?.host, options.allowedHosts)) {
     writeJsonRpcError(response, {
       status: STATUS_FORBIDDEN,

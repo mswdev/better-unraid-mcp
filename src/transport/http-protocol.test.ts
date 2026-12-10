@@ -334,6 +334,49 @@ describe("HTTP 2026-07-28 protocol integration", () => {
     }
   });
 
+  it("answers unserved /mcp methods on the wire with 405 and Allow: POST before Host and auth checks", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const get = await fetch(server.baseUrl);
+      const blockedPost = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ "mcp-method": "server/discover" }),
+        body: "{}",
+      });
+      const otherPath = await fetch(new URL("/other", server.baseUrl));
+
+      expect(get.status).toBe(405);
+      expect(get.headers.get("allow")).toBe("POST");
+      expect(((await get.json()) as { error: { code: number } }).error.code).toBe(-32000);
+      expect(blockedPost.status).toBe(403);
+      expect(otherPath.status).toBe(404);
+      expect(await otherPath.json()).toEqual({ error: "Not found. POST JSON-RPC to /mcp." });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers unserved /mcp methods on the wire with 405 and Allow: POST, GET, DELETE when sessions are on", async () => {
+    const server = await startRealHttpHarness({
+      sessions: true,
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const put = await fetch(server.baseUrl, { method: "PUT", body: "{}" });
+      const blockedGet = await fetch(server.baseUrl);
+
+      expect(put.status).toBe(405);
+      expect(put.headers.get("allow")).toBe("POST, GET, DELETE");
+      expect(blockedGet.status).toBe(403);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("handles 2026-07-28 input_required accept, decline, fallback without capability, and requestState tamper/replay/target binding", async () => {
     const server = await startRealHttpHarness();
     try {

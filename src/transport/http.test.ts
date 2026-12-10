@@ -106,12 +106,79 @@ describe("routeRequest", () => {
     expect(calls.status).toBe(404);
   });
 
-  it("returns 404 for a non-POST method", async () => {
+  it.each(["GET", "POST", "PUT", "DELETE"])(
+    "returns 404 with the usage hint for %s on a non-/mcp path",
+    async (method) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(fakeRequest(method, "/other"), response, options);
+
+      expect(calls.status).toBe(404);
+      expect(JSON.parse(calls.body)).toEqual({ error: "Not found. POST JSON-RPC to /mcp." });
+    },
+  );
+
+  it.each(["GET", "DELETE", "PUT", "HEAD", "OPTIONS"])(
+    "returns 405 with Allow: POST for %s /mcp without sessions",
+    async (method) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(fakeRequest(method, "/mcp"), response, options);
+
+      expect(calls.status).toBe(405);
+      expect(calls.headers.allow).toBe("POST");
+    },
+  );
+
+  it.each(["PUT", "PATCH", "HEAD", "OPTIONS"])(
+    "returns 405 with Allow: POST, GET, DELETE for %s /mcp with sessions",
+    async (method) => {
+      const { response, calls } = fakeResponse();
+      const sessionStore = new SessionStore({
+        buildServer: failingBuildServer,
+        logger: noopLogger,
+      });
+
+      await routeRequest(fakeRequest(method, "/mcp"), response, { ...options, sessionStore });
+
+      expect(calls.status).toBe(405);
+      expect(calls.headers.allow).toBe("POST, GET, DELETE");
+    },
+  );
+
+  it("describes the 405 on /mcp as a JSON-RPC error", async () => {
     const { response, calls } = fakeResponse();
 
     await routeRequest(fakeRequest("GET", "/mcp"), response, options);
 
-    expect(calls.status).toBe(404);
+    expect(calls.headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(calls.body)).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32000, message: "Method not allowed" },
+      id: null,
+    });
+  });
+
+  it.each([
+    { mode: "without sessions", method: "GET", sessions: false },
+    { mode: "with sessions", method: "PUT", sessions: true },
+  ])("returns 405 before the Host check and authentication $mode", async ({ method, sessions }) => {
+    const { response, calls } = fakeResponse();
+    const request = Object.assign(fakeRequest(method, "/mcp"), {
+      headers: { host: "evil.example" },
+    }) as IncomingMessage;
+    const sessionStore = sessions
+      ? new SessionStore({ buildServer: failingBuildServer, logger: noopLogger })
+      : undefined;
+
+    await routeRequest(request, response, {
+      ...options,
+      allowedHosts: ["localhost"],
+      bearerToken: "expected-token",
+      sessionStore,
+    });
+
+    expect(calls.status).toBe(405);
   });
 
   it("returns 400 on a malformed JSON body without throwing", async () => {
@@ -338,13 +405,23 @@ describe("requestPath and method edge cases", () => {
     },
   );
 
-  it("returns 404 for a request without a method in session mode", async () => {
+  it("returns 405 with Allow: POST, GET, DELETE for a request without a method in session mode", async () => {
     const { response, calls } = fakeResponse();
     const sessionStore = new SessionStore({ buildServer: failingBuildServer, logger: noopLogger });
 
     await routeRequest(fakeRequest(undefined, "/mcp"), response, { ...options, sessionStore });
 
-    expect(calls.status).toBe(404);
+    expect(calls.status).toBe(405);
+    expect(calls.headers.allow).toBe("POST, GET, DELETE");
+  });
+
+  it("returns 405 with Allow: POST for a request without a method without sessions", async () => {
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(fakeRequest(undefined, "/mcp"), response, options);
+
+    expect(calls.status).toBe(405);
+    expect(calls.headers.allow).toBe("POST");
   });
 
   it("only ends a response whose headers were already sent when routing throws", async () => {
