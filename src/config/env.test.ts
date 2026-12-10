@@ -6,6 +6,19 @@ const valid = {
   UNRAID_API_KEY: "secret-key",
 };
 
+const MINIMUM_BEARER_TOKEN_LENGTH = 32;
+const SHORT_BEARER_TOKEN = "too-short-bearer-token".padEnd(MINIMUM_BEARER_TOKEN_LENGTH - 1, "x");
+const MINIMUM_BEARER_TOKEN = "minimum-bearer-token".padEnd(MINIMUM_BEARER_TOKEN_LENGTH, "x");
+
+function loadEnvFailure(source: Record<string, string | undefined>): string {
+  try {
+    loadEnv(source);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("Expected loadEnv to reject the environment");
+}
+
 describe("loadEnv", () => {
   it("parses a valid environment with defaults applied", () => {
     const env = loadEnv(valid);
@@ -72,10 +85,47 @@ describe("loadEnv HTTP authentication", () => {
     expect(() => loadEnv({ ...valid, MCP_TRANSPORT: "http" })).toThrow(/MCP_HTTP_BEARER_TOKEN/);
   });
 
-  it("accepts http transport with a bearer token", () => {
-    const env = loadEnv({ ...valid, MCP_TRANSPORT: "http", MCP_HTTP_BEARER_TOKEN: "secret-token" });
+  it("accepts http transport with a bearer token of the minimum length", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_BEARER_TOKEN: MINIMUM_BEARER_TOKEN,
+    });
 
-    expect(env.MCP_HTTP_BEARER_TOKEN).toBe("secret-token");
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBe(MINIMUM_BEARER_TOKEN);
+  });
+
+  it("rejects http transport with a bearer token one character too short", () => {
+    const source = { ...valid, MCP_TRANSPORT: "http", MCP_HTTP_BEARER_TOKEN: SHORT_BEARER_TOKEN };
+
+    expect(() => loadEnv(source)).toThrow(/MCP_HTTP_BEARER_TOKEN/);
+  });
+
+  it("explains the minimum token length and how to generate one without echoing the token", () => {
+    const source = { ...valid, MCP_TRANSPORT: "http", MCP_HTTP_BEARER_TOKEN: SHORT_BEARER_TOKEN };
+
+    const failure = loadEnvFailure(source);
+
+    expect(failure).toContain("MCP_HTTP_BEARER_TOKEN must be at least 32 characters");
+    expect(failure).toContain("openssl rand -hex 32");
+    expect(failure).not.toContain(SHORT_BEARER_TOKEN);
+  });
+
+  it("rejects a short bearer token in http mode even with the unauthenticated opt-in", () => {
+    const source = {
+      ...valid,
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: "true",
+      MCP_HTTP_BEARER_TOKEN: SHORT_BEARER_TOKEN,
+    };
+
+    expect(() => loadEnv(source)).toThrow(/at least 32 characters/);
+  });
+
+  it("accepts a short bearer token in stdio mode, where it is unused", () => {
+    const env = loadEnv({ ...valid, MCP_TRANSPORT: "stdio", MCP_HTTP_BEARER_TOKEN: "short" });
+
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBe("short");
   });
 
   it("accepts http transport with explicit unauthenticated opt-in", () => {
@@ -136,15 +186,6 @@ describe("loadEnv SSH configuration", () => {
     );
   });
 });
-
-function loadEnvFailure(source: Record<string, string | undefined>): string {
-  try {
-    loadEnv(source);
-  } catch (error) {
-    return (error as Error).message;
-  }
-  throw new Error("Expected loadEnv to reject the environment");
-}
 
 describe("loadEnv blank values", () => {
   it.each(["", "   "])("leaves an optional variable unset when its value is %j", (blank) => {
