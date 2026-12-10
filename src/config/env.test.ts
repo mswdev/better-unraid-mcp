@@ -137,6 +137,56 @@ describe("loadEnv SSH configuration", () => {
   });
 });
 
+function loadEnvFailure(source: Record<string, string | undefined>): string {
+  try {
+    loadEnv(source);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("Expected loadEnv to reject the environment");
+}
+
+describe("loadEnv blank values", () => {
+  it.each(["", "   "])("leaves an optional variable unset when its value is %j", (blank) => {
+    const env = loadEnv({ ...valid, UNRAID_SSH_HOST: blank, MCP_HTTP_BEARER_TOKEN: blank });
+
+    expect(env.UNRAID_SSH_HOST).toBeUndefined();
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBeUndefined();
+  });
+
+  it("applies defaults when defaulted variables are blank", () => {
+    const env = loadEnv({ ...valid, MCP_TRANSPORT: "", MCP_HTTP_PORT: " ", LOG_LEVEL: "\t" });
+
+    expect(env.MCP_TRANSPORT).toBe("stdio");
+    expect(env.MCP_HTTP_PORT).toBe(3000);
+    expect(env.LOG_LEVEL).toBe("info");
+  });
+
+  it("reports a blank required variable exactly as if it were missing", () => {
+    const missingKey = { UNRAID_API_URL: valid.UNRAID_API_URL };
+
+    const blankFailure = loadEnvFailure({ ...missingKey, UNRAID_API_KEY: "  " });
+
+    expect(blankFailure).toBe(loadEnvFailure(missingKey));
+  });
+
+  it("reports a blank bearer token in http mode as a missing token", () => {
+    const blankFailure = loadEnvFailure({
+      ...valid,
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_BEARER_TOKEN: "",
+    });
+
+    expect(blankFailure).toBe(loadEnvFailure({ ...valid, MCP_TRANSPORT: "http" }));
+  });
+
+  it("treats an explicitly undefined variable as unset", () => {
+    const env = loadEnv({ ...valid, UNRAID_SSH_HOST: undefined });
+
+    expect(env.UNRAID_SSH_HOST).toBeUndefined();
+  });
+});
+
 describe("loadEnv MCP_HTTP_ALLOWED_HOSTS", () => {
   it("is undefined when unset", () => {
     expect(loadEnv(valid).MCP_HTTP_ALLOWED_HOSTS).toBeUndefined();

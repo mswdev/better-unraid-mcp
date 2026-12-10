@@ -82,6 +82,20 @@ const EnvSchema = z
 /** Validated server configuration. */
 export type Env = z.infer<typeof EnvSchema>;
 
+function hasValue(value: string | undefined): value is string {
+  return value !== undefined && value.trim().length > 0;
+}
+
+function withoutBlankValues(source: Record<string, string | undefined>): Record<string, string> {
+  const present: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (hasValue(value)) {
+      present[name] = value;
+    }
+  }
+  return present;
+}
+
 /**
  * Validates and returns the server configuration, throwing a descriptive
  * error listing every invalid field. Fail-fast at startup.
@@ -91,7 +105,7 @@ export type Env = z.infer<typeof EnvSchema>;
  * @throws Error when any field is missing or invalid.
  */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
-  const parsed = EnvSchema.safeParse(source);
+  const parsed = EnvSchema.safeParse(withoutBlankValues(source));
   if (parsed.success) {
     return parsed.data;
   }
