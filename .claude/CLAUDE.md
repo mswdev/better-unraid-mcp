@@ -14,11 +14,7 @@ See @README.md for project overview and @package.json for available commands.
 - @.claude/rules/security.md — Security requirements
 - @.claude/rules/file-organization.md — Directory structure, file caps, dependency direction
 
-**Package Rules:** *(add package-specific rule files as needed)*
-<!-- Example:
-- @.claude/rules/backend/api.md — API layer rules
-- @.claude/rules/frontend/webapp.md — Frontend rules
--->
+**Package Rules** (path-scoped — load automatically when editing matching files): *(none; this is a single-package repo)*
 
 ## How to Use These Instructions
 
@@ -57,7 +53,7 @@ better-unraid-mcp is a standalone TypeScript MCP server (npm/`npx`) that exposes
 Before approving any PR, verify:
 - [ ] **Can I understand every method without reading its callees?** If no, the names need work.
 - [ ] **There are NO MAGIC NUMBERS**
-- [ ] **Is every logic method ≤ 25 lines?** NO EXCEPTIONS.
+- [ ] **Is every method ≤ 25 lines?** NO EXCEPTIONS.
 - [ ] **Is nesting ≤ 2 levels deep?** Extract if not.
 - [ ] **Does every method take ≤ 3 parameters (using named parameter objects rather than tuple-packing)?**
 - [ ] **Does each class have a single, obvious responsibility?**
@@ -66,8 +62,8 @@ Before approving any PR, verify:
 - [ ] **Would a new teammate understand this in 5 minutes?**
 - [ ] **Do new API endpoints have input validation schemas?**
 - [ ] **Are there zero comments, JSDoc blocks, or ticket numbers in code?**
-- [ ] **Do route handlers and service methods log their outcomes?**
-- [ ] **Do all catch blocks capture errors to the error monitoring service?**
+- [ ] **Do transport and request handlers log failures through the project logger?**
+- [ ] **Does every catch block either return the error to the client or log it, with none swallowed silently?**
 
 ## 4. Infrastructure & Services
 
@@ -79,10 +75,10 @@ Before approving any PR, verify:
 
 ## 5. Logging & Error Monitoring
 
-- **Use the project logger** (`src/logging.ts`) — NEVER `console.*` in server code. The logger writes to stderr because stdout carries the MCP stdio protocol. CLI commands that print a report for a person (`src/cli/`) are the only exception.
+- **Use the project logger** (`src/logging.ts`) — NEVER `console.*` under `src/`. The logger writes to stderr because stdout carries the MCP stdio protocol. Build scripts in `scripts/` may print to the console.
 - **NEVER log sensitive data** — API keys, tokens, passwords, session objects
-- **Logging is mandatory** — every tool handler, transport handler, and service method must log its outcome (success, not-found, error). Match the patterns in existing handlers.
-- **Error reporting is mandatory** — this project has no external error monitoring service, so every catch block at a handler or transport boundary must report the error through the project logger. Never swallow errors silently.
+- **Transport and request handlers log failures.** Match the patterns in `src/transport/`. Tool handlers do not log: they return the error to the client as a tool error result.
+- **Never swallow errors silently.** This project has no external error monitoring service, so an error is either returned to the client or logged.
 
 ## 6. Git Workflow
 

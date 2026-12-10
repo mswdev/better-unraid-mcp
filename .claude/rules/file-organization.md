@@ -31,6 +31,6 @@ Imports flow **downward and inward**, never upward or sideways across features.
 
 Before approving any PR, verify:
 - [ ] **Is every directory under the 15-file cap (source files only)?**
-- [ ] **Are test and story files colocated with their source files?**
+- [ ] **Are test files colocated with their source files?**
 - [ ] **Are subdirectories grouped by domain/feature, not by file type?**
 - [ ] **Do imports flow downward — no parent importing from child, no sibling cross-imports?**
