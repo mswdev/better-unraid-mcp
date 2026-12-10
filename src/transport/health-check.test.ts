@@ -34,6 +34,11 @@ describe("answerHealthCheck", () => {
     expect(calls.status).toBe(200);
     expect(calls.headers["content-type"]).toBe("application/json");
     expect(calls.headers["cache-control"]).toBe("no-store");
+    expect(Object.keys(calls.headers).sort()).toEqual([
+      "cache-control",
+      "content-length",
+      "content-type",
+    ]);
     expect(calls.endedWith).toHaveLength(1);
     expect(JSON.parse(String(calls.endedWith[0]))).toEqual({ status: "ok" });
   });
