@@ -32,7 +32,7 @@ const JSON_RPC_INTERNAL_ERROR = -32603;
 const JSON_RPC_UNAUTHORIZED = -32001;
 const JSON_RPC_FORBIDDEN = -32000;
 const MAX_BODY_BYTES = 1_000_000;
-const BEARER_PREFIX = "Bearer ";
+const BEARER_AUTHORIZATION_PATTERN = /^bearer +(\S.*)$/i;
 const SESSION_METHODS = new Set(["POST", "GET", "DELETE"]);
 
 /** Options controlling the Streamable HTTP server (modern 2026-07-28 + legacy fallback/sessions). */
@@ -138,10 +138,10 @@ function tokensMatch(provided: string, expected: string): boolean {
 
 function extractBearerToken(request: IncomingMessage): string | undefined {
   const header = request.headers?.authorization;
-  if (typeof header !== "string" || !header.startsWith(BEARER_PREFIX)) {
+  if (typeof header !== "string") {
     return undefined;
   }
-  return header.slice(BEARER_PREFIX.length);
+  return BEARER_AUTHORIZATION_PATTERN.exec(header)?.[1];
 }
 
 function isAuthorized(request: IncomingMessage, expectedToken: string | undefined): boolean {

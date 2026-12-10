@@ -185,6 +185,36 @@ describe("routeRequest bearer auth", () => {
 
     expect(calls.status).not.toBe(401);
   });
+
+  it.each([
+    "bearer expected-token",
+    "BEARER expected-token",
+    "bEaReR expected-token",
+    "Bearer   expected-token",
+  ])("accepts the bearer scheme in any letter case and spacing: %j", async (authorization) => {
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions);
+
+    expect(calls.status).not.toBe(401);
+  });
+
+  it.each([
+    "Basic expected-token",
+    "Bearerexpected-token",
+    "Bearer\texpected-token",
+    "Bearer ",
+    "Bearer",
+  ])(
+    "rejects an Authorization header that is not a bearer scheme and token: %j",
+    async (authorization) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(fakeAuthedRequest({ authorization }), response, authedOptions);
+
+      expect(calls.status).toBe(401);
+    },
+  );
 });
 
 describe("requestPath and method edge cases", () => {
