@@ -208,6 +208,7 @@ describe("routeRequest bearer auth", () => {
     "Basic bearer expected-token",
     "XBearer expected-token",
     "Bearer expected-token extra",
+    "expected-token",
   ])(
     "rejects an Authorization header that is not a bearer scheme and token: %j",
     async (authorization) => {
