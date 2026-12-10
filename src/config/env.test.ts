@@ -354,6 +354,16 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["MCP.Example.com", "localhost"]);
   });
 
+  it("does not append host and port when the list already holds them in another case", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_HTTP_ALLOWED_HOSTS: "MCP.Example.com:8443,localhost",
+      MCP_PUBLIC_URL: "https://mcp.example.com:8443/mcp",
+    });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["MCP.Example.com:8443", "localhost"]);
+  });
+
   it("keeps a configured allow-list unchanged when MCP_PUBLIC_URL is unset", () => {
     const env = loadEnv({ ...valid, MCP_HTTP_ALLOWED_HOSTS: "localhost" });
 
