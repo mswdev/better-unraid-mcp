@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isAllowedHost } from "../transport/host-guard.js";
 import { loadEnv } from "./env.js";
 
 const valid = {
@@ -243,5 +244,119 @@ describe("loadEnv MCP_HTTP_ALLOWED_HOSTS", () => {
     expect(
       loadEnv({ ...valid, MCP_HTTP_ALLOWED_HOSTS: " , ," }).MCP_HTTP_ALLOWED_HOSTS,
     ).toBeUndefined();
+  });
+});
+
+describe("loadEnv MCP_PUBLIC_URL", () => {
+  it("is undefined when unset", () => {
+    expect(loadEnv(valid).MCP_PUBLIC_URL).toBeUndefined();
+  });
+
+  it("accepts an https URL whose path is /mcp", () => {
+    const env = loadEnv({ ...valid, MCP_PUBLIC_URL: "https://mcp.example.com/mcp" });
+
+    expect(env.MCP_PUBLIC_URL).toBe("https://mcp.example.com/mcp");
+  });
+
+  it("accepts a non-default port", () => {
+    const env = loadEnv({ ...valid, MCP_PUBLIC_URL: "https://mcp.example.com:8443/mcp" });
+
+    expect(env.MCP_PUBLIC_URL).toBe("https://mcp.example.com:8443/mcp");
+  });
+
+  it.each([
+    ["a trailing slash", "https://mcp.example.com/mcp/"],
+    ["an upper-case host", "https://MCP.Example.com/mcp"],
+    ["the default port written out", "https://mcp.example.com:443/mcp"],
+  ])("stores the URL normalised when it has %s", (_shape, publicUrl) => {
+    const env = loadEnv({ ...valid, MCP_PUBLIC_URL: publicUrl });
+
+    expect(env.MCP_PUBLIC_URL).toBe("https://mcp.example.com/mcp");
+  });
+
+  it.each([
+    ["is not a URL", "not a url"],
+    ["uses http", "http://mcp.example.com/mcp"],
+    ["has a path prefix", "https://mcp.example.com/unraid/mcp"],
+    ["has a path suffix", "https://mcp.example.com/mcp/extra"],
+    ["has only the root path", "https://mcp.example.com/"],
+    ["has a username", "https://admin@mcp.example.com/mcp"],
+    ["has a password", "https://:hunter2@mcp.example.com/mcp"],
+    ["has a query string", "https://mcp.example.com/mcp?token=1"],
+    ["has a fragment", "https://mcp.example.com/mcp#section"],
+  ])("rejects a URL that %s and explains the expected shape", (_shape, publicUrl) => {
+    const failure = loadEnvFailure({ ...valid, MCP_PUBLIC_URL: publicUrl });
+
+    expect(failure).toContain("MCP_PUBLIC_URL");
+    expect(failure).toContain("https://host[:port]/mcp");
+  });
+
+  it("does not echo a rejected URL, which may carry a password", () => {
+    const failure = loadEnvFailure({
+      ...valid,
+      MCP_PUBLIC_URL: "https://admin:hunter2@mcp.example.com/mcp",
+    });
+
+    expect(failure).not.toContain("hunter2");
+  });
+});
+
+describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
+  it("leaves the allow-list off when MCP_HTTP_ALLOWED_HOSTS is unset", () => {
+    const env = loadEnv({ ...valid, MCP_PUBLIC_URL: "https://mcp.example.com/mcp" });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toBeUndefined();
+    expect(isAllowedHost("192.168.1.10:3000", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
+  });
+
+  it("appends the public host to a configured allow-list", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_HTTP_ALLOWED_HOSTS: "localhost",
+      MCP_PUBLIC_URL: "https://mcp.example.com/mcp",
+    });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
+    expect(isAllowedHost("mcp.example.com", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
+    expect(isAllowedHost("evil.example", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(false);
+  });
+
+  it("appends the bare host when the URL spells out the default port", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_HTTP_ALLOWED_HOSTS: "localhost",
+      MCP_PUBLIC_URL: "https://mcp.example.com:443/mcp",
+    });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
+    expect(isAllowedHost("mcp.example.com", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
+  });
+
+  it("appends host and port when the URL uses a non-default port", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_HTTP_ALLOWED_HOSTS: "localhost",
+      MCP_PUBLIC_URL: "https://mcp.example.com:8443/mcp",
+    });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com:8443"]);
+    expect(isAllowedHost("mcp.example.com:8443", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
+    expect(isAllowedHost("mcp.example.com:9999", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(false);
+  });
+
+  it("does not append the public host when the list already holds it in another case", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_HTTP_ALLOWED_HOSTS: "MCP.Example.com,localhost",
+      MCP_PUBLIC_URL: "https://mcp.example.com/mcp",
+    });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["MCP.Example.com", "localhost"]);
+  });
+
+  it("keeps a configured allow-list unchanged when MCP_PUBLIC_URL is unset", () => {
+    const env = loadEnv({ ...valid, MCP_HTTP_ALLOWED_HOSTS: "localhost" });
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost"]);
   });
 });
