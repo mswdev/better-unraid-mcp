@@ -31,13 +31,13 @@ function fakeRequest(
   return { method, url, [Symbol.asyncIterator]: chunks } as unknown as IncomingMessage;
 }
 
-/** Builds a fake ServerResponse that records the status and body it is given. */
 function fakeResponse() {
-  const calls = { status: 0, body: "" };
+  const calls = { status: 0, body: "", headers: {} as Record<string, unknown> };
   const response = {
     headersSent: false,
-    writeHead(status: number) {
+    writeHead(status: number, headers: Record<string, unknown> = {}) {
       calls.status = status;
+      calls.headers = headers;
       this.headersSent = true;
       return this;
     },
@@ -221,10 +221,122 @@ describe("routeRequest bearer auth", () => {
   );
 });
 
+function healthRequest(method: string, headers: Record<string, string> = {}): IncomingMessage {
+  return Object.assign(fakeRequest(method, "/healthz"), { headers }) as IncomingMessage;
+}
+
+const healthCheckModes = [
+  { mode: "unauthenticated", extra: {} },
+  { mode: "Host allow-list set", extra: { allowedHosts: ["unraid.example"] } },
+  { mode: "bearer token required", extra: { bearerToken: "expected-token" } },
+  {
+    mode: "Host allow-list and bearer token",
+    extra: { allowedHosts: ["unraid.example"], bearerToken: "expected-token" },
+  },
+  {
+    mode: "sessions enabled",
+    extra: {
+      sessionStore: new SessionStore({ buildServer: failingBuildServer, logger: noopLogger }),
+    },
+  },
+];
+
+describe("routeRequest health check", () => {
+  it.each(healthCheckModes)(
+    "answers GET /healthz from a foreign Host without credentials ($mode)",
+    async ({ extra }) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(healthRequest("GET", { host: "evil.example" }), response, {
+        ...options,
+        ...extra,
+      });
+
+      expect(calls.status).toBe(200);
+      expect(calls.headers["content-type"]).toBe("application/json");
+      expect(calls.headers["cache-control"]).toBe("no-store");
+      expect(JSON.parse(calls.body)).toEqual({ status: "ok" });
+    },
+  );
+
+  it.each(healthCheckModes)("answers HEAD /healthz with no body ($mode)", async ({ extra }) => {
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(healthRequest("HEAD", { host: "evil.example" }), response, {
+      ...options,
+      ...extra,
+    });
+
+    expect(calls.status).toBe(200);
+    expect(calls.body).toBe("");
+  });
+
+  it.each(healthCheckModes)(
+    "answers POST /healthz with 405 and Allow: GET, HEAD ($mode)",
+    async ({ extra }) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(healthRequest("POST", { host: "evil.example" }), response, {
+        ...options,
+        ...extra,
+      });
+
+      expect(calls.status).toBe(405);
+      expect(calls.headers.allow).toBe("GET, HEAD");
+    },
+  );
+
+  it("answers /healthz without building an MCP server or logging", async () => {
+    let builds = 0;
+    const { logger, infos, errors } = recordingLogger();
+    const { response, calls } = fakeResponse();
+
+    await routeRequest(healthRequest("GET"), response, {
+      ...options,
+      buildServer: () => {
+        builds += 1;
+        return buildRealServer();
+      },
+      logger,
+    });
+
+    expect(calls.status).toBe(200);
+    expect(builds).toBe(0);
+    expect(infos).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("matches /healthz with a query string or trailing slash", async () => {
+    const withQuery = fakeResponse();
+    const withSlash = fakeResponse();
+
+    await routeRequest(fakeRequest("GET", "/healthz?probe=1"), withQuery.response, options);
+    await routeRequest(fakeRequest("GET", "/healthz/"), withSlash.response, options);
+
+    expect(withQuery.calls.status).toBe(200);
+    expect(withSlash.calls.status).toBe(200);
+  });
+});
+
 describe("requestPath and method edge cases", () => {
   it("treats a request without a URL as the root path", () => {
     expect(requestPath(fakeRequest("POST", undefined))).toBe("/");
   });
+
+  it("returns an empty path for a URL it cannot parse", () => {
+    expect(requestPath(fakeRequest("GET", "//"))).toBe("");
+  });
+
+  it.each(["GET", "POST"])(
+    "returns 404 for an unparseable URL on %s instead of failing",
+    async (method) => {
+      const { response, calls } = fakeResponse();
+
+      await routeRequest(fakeRequest(method, "//"), response, options);
+
+      expect(calls.status).toBe(404);
+    },
+  );
 
   it("returns 404 for a request without a method in session mode", async () => {
     const { response, calls } = fakeResponse();

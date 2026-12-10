@@ -271,6 +271,69 @@ describe("HTTP 2026-07-28 protocol integration", () => {
     }
   });
 
+  it("answers GET and HEAD /healthz on the wire without the Host allow-list, bearer auth, or upstream calls", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const blockedMcp = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ "mcp-method": "server/discover" }),
+        body: "{}",
+      });
+      const get = await fetch(healthUrl);
+      const head = await fetch(healthUrl, { method: "HEAD" });
+
+      expect(blockedMcp.status).toBe(403);
+      expect(get.status).toBe(200);
+      expect(get.headers.get("content-type")).toBe("application/json");
+      expect(get.headers.get("cache-control")).toBe("no-store");
+      expect(await get.json()).toEqual({ status: "ok" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("cache-control")).toBe("no-store");
+      expect(await head.text()).toBe("");
+      expect(server.calls).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers other methods on /healthz on the wire with 405 and Allow: GET, HEAD", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const post = await fetch(healthUrl, { method: "POST" });
+
+      expect(post.status).toBe(405);
+      expect(post.headers.get("allow")).toBe("GET, HEAD");
+      expect(await post.text()).toBe("");
+      expect(server.calls).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers /healthz on the wire in unauthenticated mode", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const get = await fetch(healthUrl);
+
+      expect(get.status).toBe(200);
+      expect(await get.json()).toEqual({ status: "ok" });
+    } finally {
+      await server.close();
+    }
+  });
+
   it("handles 2026-07-28 input_required accept, decline, fallback without capability, and requestState tamper/replay/target binding", async () => {
     const server = await startRealHttpHarness();
     try {

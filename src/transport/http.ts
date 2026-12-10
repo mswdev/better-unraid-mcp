@@ -16,11 +16,13 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { LiveResourceHub } from "../resources/live-resources.js";
+import { answerHealthCheck, HEALTH_CHECK_PATH } from "./health-check.js";
 import { isAllowedHost } from "./host-guard.js";
 import { SESSION_SWEEP_INTERVAL_MS, type SessionStore } from "./http-sessions.js";
 import { wrapHandlerWithLiveHub } from "./live-stream-bridge.js";
 
 const MCP_PATH = "/mcp";
+const UNPARSEABLE_PATH = "";
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_FORBIDDEN = 403;
@@ -110,7 +112,11 @@ export async function readJsonBody(request: IncomingMessage, maxBytes: number): 
  * @returns The normalized pathname (e.g. `/mcp`).
  */
 export function requestPath(request: IncomingMessage): string {
-  const { pathname } = new URL(request.url ?? "/", "http://localhost");
+  const parsed = URL.parse(request.url ?? "/", "http://localhost");
+  if (!parsed) {
+    return UNPARSEABLE_PATH;
+  }
+  const { pathname } = parsed;
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 }
 
@@ -279,25 +285,29 @@ function handleRouteFailure(error: unknown, response: ServerResponse, logger: Lo
   });
 }
 
-/**
- * Routes one HTTP request, enforcing method/path, `Host` allow-list, and bearer
- * token checks before dispatching across modern 2026-07-28 and legacy paths.
- *
- * @param request - The incoming HTTP request.
- * @param response - The HTTP response to write.
- * @param options - The transport options (server factory, allowed hosts, logger).
- * @returns A promise that resolves once a response has been written.
- */
 export async function routeRequest(
   request: IncomingMessage,
   response: ServerResponse,
   options: HttpTransportOptions,
 ): Promise<void> {
+  const path = requestPath(request);
+  if (path === HEALTH_CHECK_PATH) {
+    answerHealthCheck(request, response);
+    return;
+  }
   const sessions = options.sessionStore !== undefined;
-  if (!isSupportedMethod(request.method, sessions) || requestPath(request) !== MCP_PATH) {
+  if (path !== MCP_PATH || !isSupportedMethod(request.method, sessions)) {
     writeNotFound(response);
     return;
   }
+  await routeMcpRequest(request, response, options);
+}
+
+async function routeMcpRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: HttpTransportOptions,
+): Promise<void> {
   if (!isAllowedHost(request.headers?.host, options.allowedHosts)) {
     writeJsonRpcError(response, {
       status: STATUS_FORBIDDEN,
@@ -310,6 +320,14 @@ export async function routeRequest(
     writeUnauthorized(response);
     return;
   }
+  await dispatchMcpRequest(request, response, options);
+}
+
+async function dispatchMcpRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: HttpTransportOptions,
+): Promise<void> {
   try {
     if (request.method === "POST" || !options.sessionStore) {
       await dispatchPost(request, response, options);
