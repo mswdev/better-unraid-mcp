@@ -76,6 +76,7 @@ const VARIABLE_LAYOUT = [
   { target: "UNRAID_SSH_IDLE_SECONDS", display: "advanced" },
 ];
 const PROFILE_DONATION_ELEMENTS = ["DonateLink", "DonateText"];
+const EXTRA_DOCKER_ARGUMENT_ELEMENTS = ["ExtraParams", "PostArgs"];
 const REQUIRED_SOURCE = {
   UNRAID_API_URL: "https://unraid.invalid/graphql",
   UNRAID_API_KEY: "dummy-api-key",
@@ -293,6 +294,10 @@ describe("Community Applications template settings", () => {
     const [port] = configs.filter((config) => config.type === "Port");
 
     expect([port?.defaultValue, port?.value]).not.toContain(CONTAINER_PORT);
+  });
+
+  it.each(EXTRA_DOCKER_ARGUMENT_ELEMENTS)("passes no extra docker arguments in %s", (element) => {
+    expect(readChildText(template, element) ?? "").toBe("");
   });
 });
 
