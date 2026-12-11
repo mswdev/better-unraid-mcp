@@ -67,6 +67,7 @@ export interface HttpServerLike {
   on(event: "error", listener: (error: Error) => void): unknown;
   listen(port: number, host: string, onListening: () => void): unknown;
   close?(callback?: (error?: Error) => void): unknown;
+  closeAllConnections?(): void;
 }
 
 /** Creates an HTTP server around a request listener: `node:http`'s `createServer` outside tests. */
@@ -371,6 +372,7 @@ function closeHttpServer(httpServer: HttpServerLike): Promise<void> {
       }
       resolve();
     });
+    httpServer.closeAllConnections?.();
   });
 }
 

@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import { isDoctorInvocation, runDoctorCli } from "./cli/doctor.js";
 import { type Env, loadEnv } from "./config/env.js";
+import { GracefulShutdown, startNodeTimer } from "./graceful-shutdown.js";
 import { UnraidClient } from "./graphql/client.js";
 import { LiveSnapshotStore } from "./graphql/live-store.js";
 import { MetricsHistoryRecorder } from "./graphql/metrics-history.js";
@@ -10,13 +11,14 @@ import { createLogger } from "./logging.js";
 import { LiveResourceHub } from "./resources/live-resources.js";
 import { loadSchemaVersion } from "./resources/schema-sdl.js";
 import { buildServer } from "./server.js";
-import { type ShellExecutor, SshShellExecutor } from "./shell/executor.js";
+import { SshShellExecutor } from "./shell/executor.js";
+import { buildShutdownSteps } from "./shutdown-steps.js";
 import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js";
 import { registerSecretValues } from "./tools/_shared/redact.js";
 import type { RegistryOptions } from "./tools/registry.js";
 import { runConnectionDoctor } from "./tools/system/connection-doctor.js";
 import { AuthFailureTracker } from "./transport/AuthFailureTracker.js";
-import { startHttp } from "./transport/http.js";
+import { type HttpServerHandle, startHttp } from "./transport/http.js";
 import { SessionStore } from "./transport/http-sessions.js";
 import { startStdio } from "./transport/stdio.js";
 
@@ -32,7 +34,7 @@ function installProcessGuards(logger: Logger): void {
 }
 
 /** Builds the SSH executor when configured, or `null` for GraphQL-only setups. */
-function buildShellExecutor(env: Env): ShellExecutor | null {
+function buildShellExecutor(env: Env): SshShellExecutor | null {
   if (!env.UNRAID_SSH_HOST) {
     return null;
   }
@@ -52,34 +54,70 @@ interface AppDependencies {
   liveHub: LiveResourceHub;
   requestStateStore: RequestStateStore;
   logger: Logger;
+  feed: SubscriptionFeed;
+  history: MetricsHistoryRecorder | null;
+  ssh: SshShellExecutor | null;
 }
 
-function buildAppDependencies(env: Env, logger: Logger): AppDependencies {
+interface SharedResources {
+  feed: SubscriptionFeed;
+  liveStore: LiveSnapshotStore;
+  history: MetricsHistoryRecorder | null;
+  ssh: SshShellExecutor | null;
+}
+
+function buildRegistryOptions(env: Env, shared: SharedResources): RegistryOptions {
   const client = new UnraidClient({
     endpoint: env.UNRAID_API_URL,
     apiKey: env.UNRAID_API_KEY,
     allowSelfSigned: env.UNRAID_ALLOW_SELF_SIGNED,
   });
+  return {
+    client: new CachingExecutor(client),
+    shell: shared.ssh,
+    readOnly: env.MCP_READ_ONLY,
+    schemaApiVersion: loadSchemaVersion(),
+    history: shared.history,
+    feed: shared.feed,
+    liveStore: shared.liveStore,
+    sshUser: env.UNRAID_SSH_USER,
+  };
+}
+
+function buildAppDependencies(env: Env, logger: Logger): AppDependencies {
   const feed = new SubscriptionFeed({ endpoint: env.UNRAID_API_URL, apiKey: env.UNRAID_API_KEY });
   const liveStore = new LiveSnapshotStore();
   const history = env.MCP_METRICS_HISTORY ? new MetricsHistoryRecorder({ feed }) : null;
   history?.start();
+  const ssh = buildShellExecutor(env);
   return {
     env,
     logger,
+    feed,
+    history,
+    ssh,
     liveHub: new LiveResourceHub({ feed, store: liveStore }),
     requestStateStore: new RequestStateStore(),
-    registryOptions: {
-      client: new CachingExecutor(client),
-      shell: buildShellExecutor(env),
-      readOnly: env.MCP_READ_ONLY,
-      schemaApiVersion: loadSchemaVersion(),
-      history,
-      feed,
-      liveStore,
-      sshUser: env.UNRAID_SSH_USER,
-    },
+    registryOptions: buildRegistryOptions(env, { feed, liveStore, history, ssh }),
   };
+}
+
+function installGracefulShutdown(
+  deps: AppDependencies,
+  transport: { close(): Promise<void> },
+): void {
+  new GracefulShutdown({
+    signals: process,
+    exit: (code) => process.exit(code),
+    startTimer: startNodeTimer,
+    logger: deps.logger,
+    steps: buildShutdownSteps({
+      transport,
+      history: deps.history,
+      feed: deps.feed,
+      shell: deps.ssh,
+    }),
+  }).install();
 }
 
 /** Wires config → client → server → transport and starts the MCP server. */
@@ -94,10 +132,10 @@ async function main(): Promise<void> {
     process.exit(await runDoctorCommand(deps.registryOptions));
   }
   if (env.MCP_TRANSPORT === "http") {
-    await startHttpTransport(deps);
+    installGracefulShutdown(deps, await startHttpTransport(deps));
     return;
   }
-  await startStdioTransport(deps);
+  installGracefulShutdown(deps, await startStdioTransport(deps));
 }
 
 /** `npx better-unraid-mcp doctor`: prints the connection checks and returns the exit code. */
@@ -136,14 +174,14 @@ function buildSessionStore(deps: AppDependencies): SessionStore | undefined {
 }
 
 /** Starts the HTTP transport with its auth warning and optional session store. */
-async function startHttpTransport(deps: AppDependencies): Promise<void> {
+async function startHttpTransport(deps: AppDependencies): Promise<HttpServerHandle> {
   const { env, registryOptions, liveHub, requestStateStore, logger } = deps;
   if (!env.MCP_HTTP_BEARER_TOKEN) {
     logger.warn(
       "HTTP transport is running WITHOUT authentication (MCP_HTTP_ALLOW_UNAUTHENTICATED=true)",
     );
   }
-  await startHttp({
+  return startHttp({
     buildServer: (ctx) =>
       buildServer({
         ...registryOptions,
