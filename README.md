@@ -15,7 +15,7 @@
 [![Docker](https://img.shields.io/badge/ghcr.io-better--unraid--mcp-2496ed?logo=docker&logoColor=white)](https://github.com/mswdev/better-unraid-mcp/pkgs/container/better-unraid-mcp)
 [![Claude Desktop bundle](https://img.shields.io/badge/.mcpb-one--click%20install-d97706)](https://github.com/mswdev/better-unraid-mcp/releases/latest)
 
-[Features](#features) · [Quick start](#quick-start) · [Tools](#tools) · [MCP features](#mcp-features-beyond-tools) · [Configuration](#configuration) · [HTTP transport](#remote-http-transport) · [Security](#security) · [FAQ](#faq) · [Development](#development)
+[Features](#features) · [Quick start](#quick-start) · [On your Unraid server](#run-it-on-your-unraid-server) · [Tools](#tools) · [MCP features](#mcp-features-beyond-tools) · [Configuration](#configuration) · [HTTP transport](#remote-http-transport) · [Security](#security) · [FAQ](#faq) · [Development](#development)
 
 <img src="assets/demo.svg" alt="Better Unraid MCP in a Claude Code session: asking why the array is degraded, getting a health rollup, and a gated container restart" width="760">
 
@@ -45,7 +45,7 @@ The 67 tools cover most of what you would normally do over SSH or in the WebGUI:
 
 The tools are deliberately paranoid. A destructive tool refuses to run unless the request includes `confirm: true`, so a stray sentence in a chat can't stop your array. The operations that can really hurt (stopping the array, hard-killing a VM, rebooting the host) also need `acknowledge_risk: true`. If your client supports MCP elicitation, you get an interactive confirmation prompt instead. Every read works with a viewer-level API key, and `MCP_READ_ONLY=true` takes every state-changing tool out of the listing.
 
-You don't install anything on the Unraid server. The MCP server runs on your machine, talks to Unraid's built-in GraphQL API with one API key, and starts with a single `npx` command.
+You can run it in one of two places. On your own computer, it starts with a single `npx` command and talks to Unraid's built-in GraphQL API with one API key, so you don't install anything on the Unraid server. Or [run it on your Unraid server](#run-it-on-your-unraid-server) as a container, so it stays on and MCP clients on other computers can reach it over HTTP.
 
 ## Quick start
 
@@ -143,10 +143,11 @@ If your server uses a self-signed TLS certificate on the LAN, also set `UNRAID_A
 
 #### Other ways to install
 
-All of them run the same server, and none of them install anything on the Unraid box.
+All of them run the same server. Apart from the Unraid container, and the Docker image if you run it on the Unraid box, none of them install anything there.
 
 | Option | Details |
 | --- | --- |
+| Unraid container | Runs on the Unraid server itself, set up from the Unraid template. See [Run it on your Unraid server](#run-it-on-your-unraid-server). |
 | Claude Desktop, one click | Download `better-unraid-mcp-<version>.mcpb` from the [latest release](https://github.com/mswdev/better-unraid-mcp/releases/latest) and open it. Claude Desktop asks for the URL and API key. |
 | Claude Code plugin marketplace | `claude plugin marketplace add mswdev/better-unraid-mcp`, then `claude plugin install better-unraid@better-unraid-mcp`. The plugin reads `UNRAID_API_URL` and `UNRAID_API_KEY` from your environment. |
 | Docker (remote HTTP transport, or stdio) | `ghcr.io/mswdev/better-unraid-mcp`. See [Docker](#docker-http-transport). |
@@ -180,6 +181,130 @@ doctor: OK
 Ask your client:
 
 > "What's the status of my Unraid array?"
+
+## Run it on your Unraid server
+
+Instead of starting the server on your own computer with `npx`, you can run it as a container on the Unraid server (7.2 or newer). It then stays on and listens on your LAN at `http://SERVER-IP:3737/mcp`, where `SERVER-IP` is your server's LAN IP address, and MCP clients on your other computers connect to it with a bearer token. It has no web page of its own. Before you make it reachable from the internet, read [Security](#security).
+
+### 1. Create an API key for the container
+
+1. In the Unraid WebGUI, go to **Settings > Management Access > API Keys**.
+2. Click **Create API Key**, then **Create New**.
+3. Enter a name, such as `better-unraid-mcp`, and under **Roles** pick one:
+   - **VIEWER** (read-only access), if you will set **Read-only mode** to `true` below.
+   - **ADMIN** (full access), if the assistant should be able to change things. Starting or stopping the array and parity checks need it.
+4. Click **Create** and copy the key.
+
+### 2. Generate a bearer token
+
+Clients must send this token with every request. Open the Unraid web terminal (the **>_** entry in the top-right menu of the WebGUI) and run:
+
+```bash
+openssl rand -hex 32
+```
+
+It prints 64 random characters. Copy them for the **Bearer token** field and for your MCP clients, and treat them like a password.
+
+### 3. Add the container
+
+**From the Apps tab.** Better-Unraid-MCP appears on the **Apps** tab once Community Applications lists it. If you find it there, click **Install**, fill in the fields as described in [step 4](#4-fill-in-the-template), and click **Apply**.
+
+**From the template file.** If it isn't listed yet, add the template by hand:
+
+1. In the Unraid web terminal, save the template into the folder on the flash drive where Unraid keeps your own container templates:
+
+   ```bash
+   mkdir -p /boot/config/plugins/dockerMan/templates-user
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-Better-Unraid-MCP.xml \
+     https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/templates/better-unraid-mcp.xml
+   ```
+
+   When you click **Apply**, Unraid saves your settings over this same file as long as you keep the name `Better-Unraid-MCP`, so the template list keeps a single entry.
+2. Open the **Docker** tab and click **Add Container** below the list of containers.
+3. In the **Template** list, pick **Better-Unraid-MCP** under **[ User templates ]**.
+4. Fill in the fields as described in [step 4](#4-fill-in-the-template) and click **Apply**.
+
+### 4. Fill in the template
+
+These are the fields the template always shows, in its order. The ones under **Show more settings** can keep their defaults.
+
+| Field | What to enter |
+| --- | --- |
+| **MCP port** | Keep `3737` unless something else on the server uses that port. Clients connect to `http://SERVER-IP:PORT/mcp` with this port. |
+| **Appdata** | Keep `/mnt/user/appdata/better-unraid-mcp`. See [The appdata folder](#the-appdata-folder). |
+| **Unraid API URL** | Your server's address followed by `/graphql`, chosen from the table below. |
+| **Unraid API key** | The key from step 1. |
+| **Bearer token** | The token from step 2. It must be at least 32 characters. |
+| **Public URL** | Leave empty while you connect only from your LAN. Once HTTPS is in front of the server for cloud clients, enter that `https://` address ending in `/mcp`, such as `https://mcp.example.com/mcp`; any other shape stops the container from starting. |
+| **Read-only mode** | `false` (the default) lets the assistant change things, with every destructive tool behind its confirmation. `true` removes every tool that can change the server. |
+| **SSH host** | Leave empty unless you want the host tools. See [Host tools over SSH](#host-tools-over-ssh). |
+| **SSH user** | Keep `root`. |
+| **SSH password** | Leave empty unless you fill in **SSH host**. |
+| **Allow self-signed certificate** | `true` only with the **Yes** setting in the table below. |
+
+For **Unraid API URL**, check **Use SSL/TLS** under **Settings > Management Access** and use the matching address:
+
+| Use SSL/TLS | Unraid API URL | Allow self-signed certificate |
+| --- | --- | --- |
+| No | `http://SERVER-IP/graphql`, for example `http://192.168.1.10/graphql` | `false` |
+| Yes | `https://SERVER-IP/graphql`, for example `https://192.168.1.10/graphql`. The `http://` address only redirects to it. | `true`: the server uses its own self-signed certificate. |
+| Strict | The `myunraid.net` address that **Local access URLs** on the same page lists, followed by `graphql`, for example `https://192-168-1-10.<hash>.myunraid.net/graphql`. With Strict, the IP address doesn't serve the API. | `false`: that certificate is trusted. |
+
+Use your server's LAN address, never `localhost` or `127.0.0.1`: inside the container, those mean the container itself, not your Unraid server. If you changed the **HTTP port** or **HTTPS port** on that page, add it the way **Local access URLs** shows it, for example `https://192.168.1.10:8443/graphql`.
+
+With **Yes**, the live resources (`unraid://live/*` and `unraid://logs/{path}`) and **Metrics history** can't connect: their WebSocket connection to the API checks the certificate even with **Allow self-signed certificate** set to `true`, and refuses the self-signed one.
+
+### 5. Check that it works
+
+If the container stops right after **Apply**, click its icon on the **Docker** tab and choose **Logs**. The error at the end of the log names the variable to fix; for example, `MCP_HTTP_BEARER_TOKEN` is the **Bearer token** field.
+
+Then, from another computer on your LAN:
+
+1. Open `http://SERVER-IP:3737/healthz` in a browser. It shows `{"status":"ok"}`.
+2. In a terminal, send a request without the token:
+
+   ```bash
+   curl -i -X POST http://SERVER-IP:3737/mcp
+   ```
+
+   The answer starts with `HTTP/1.1 401 Unauthorized`: the server refuses requests that don't carry the bearer token. (Opening `/mcp` in a browser gives `405 Method Not Allowed` instead, which is also expected.)
+
+Those two checks show that the server is up, not that it can reach the Unraid API. To check that, and SSH if you set it up, run the [doctor](#3-verify-your-setup) inside the container from the Unraid web terminal:
+
+```bash
+docker exec -u node Better-Unraid-MCP node /app/dist/index.js doctor
+```
+
+Then add the server to an MCP client on your computer with the URL and the bearer header. In Claude Code, for example:
+
+```bash
+claude mcp add --transport http better-unraid http://SERVER-IP:3737/mcp \
+  --header "Authorization: Bearer YOUR-TOKEN"
+```
+
+[Remote HTTP transport](#remote-http-transport) describes what the endpoint accepts. The connection is plain HTTP, so the token crosses your LAN unencrypted.
+
+### Host tools over SSH
+
+The tools marked SSH in the [tool list](#tools) log in to your server over SSH from inside the container. To turn them on:
+
+- **SSH host**: your server's LAN IP address, for example `192.168.1.10`, never `localhost`. SSH must be on under **Settings > Management Access > Use SSH** (Unraid turns it on by default). If you changed the **SSH port** there, set the same port in **SSH port** under **Show more settings**.
+- **SSH user**: `root`.
+- **SSH password**: the root password, the one you sign in to the WebGUI with. This is the simplest route.
+
+To use a key instead, map the private key file in **SSH key file**, set **SSH key path** to `/ssh/private_key` (both under **Show more settings**), and leave **SSH password** empty. The server runs as user ID 1000, so that user must be able to read the key file; a key that only root can read doesn't work, and anything else on the server that runs as user ID 1000 can read the key too.
+
+With **SSH host** filled in and neither a password nor a key path, the container doesn't start.
+
+### The appdata folder
+
+The **Appdata** folder is `/data` inside the container. On every start, the container makes it owned by root and writable only by root. That is on purpose: with Unraid's **Use Tailscale** option on, Tailscale keeps its state there, in `.tailscale_state`, and the server must not be able to change it. The server keeps its own data in the `server` sub-folder (`/mnt/user/appdata/better-unraid-mcp/server`), which belongs to user ID 1000. This release stores nothing there yet. [Docker](#docker-http-transport) has the details.
+
+### Updating, stopping and health
+
+- **Updating.** When a new image is published, the **Docker** tab offers **apply update** for the container; **Check for Updates** looks right away. Unraid pulls the new image and recreates the container with your settings, and the appdata folder stays.
+- **Stopping.** When you stop the container, the server lets running tool calls finish for up to 5 seconds, then exits.
+- **Health.** The **Docker** tab shows the result of the container's health check: `starting` until the first check passes, then `healthy` or `unhealthy`. Healthy means the server answers `/healthz` inside the container; it doesn't mean the server can reach the Unraid API, which the doctor above checks. Unhealthy means that check failed three times in a row; look at the container's **Logs**.
 
 ## Tools
 
