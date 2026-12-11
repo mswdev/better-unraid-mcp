@@ -15,6 +15,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { LiveResourceHub } from "../resources/live-resources.js";
+import type { ToolCallTracker } from "../ToolCallTracker.js";
 import type { AuthFailureTracker } from "./AuthFailureTracker.js";
 import { AUTH_FAILURE_SWEEP_INTERVAL_MS } from "./auth-failure-limits.js";
 import type { AuthFailureKind } from "./auth-failure-types.js";
@@ -43,6 +44,7 @@ const JSON_RPC_METHOD_NOT_ALLOWED = -32000;
 const JSON_RPC_TOO_MANY_REQUESTS = -32000;
 const MAX_BODY_BYTES = 1_000_000;
 const SSE_KEEP_ALIVE_MS = 25_000;
+const TOOL_CALL_METHOD = "tools/call";
 const STATELESS_MCP_METHODS: readonly string[] = ["POST"];
 const SESSION_MCP_METHODS: readonly string[] = ["POST", "GET", "DELETE"];
 
@@ -59,6 +61,7 @@ export interface HttpTransportOptions {
   liveHub?: LiveResourceHub;
   eventBus?: ServerEventBus;
   keepAliveMs?: number;
+  toolCalls?: Pick<ToolCallTracker, "track">;
   logger: Logger;
 }
 
@@ -241,6 +244,28 @@ function hasNonJsonContentType(request: IncomingMessage): boolean {
   return typeof raw === "string" && !isJsonContentType(raw);
 }
 
+function isToolCallRequest(body: unknown): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "method" in body &&
+    body.method === TOOL_CALL_METHOD
+  );
+}
+
+function countToolCallResponse(
+  body: unknown,
+  response: ServerResponse,
+  toolCalls: HttpTransportOptions["toolCalls"],
+): void {
+  if (!toolCalls || response.closed || !isToolCallRequest(body)) {
+    return;
+  }
+  void toolCalls.track(
+    () => new Promise<void>((resolve) => response.once("close", () => resolve())),
+  );
+}
+
 async function dispatchPost(
   request: IncomingMessage,
   response: ServerResponse,
@@ -253,6 +278,7 @@ async function dispatchPost(
     return;
   }
   const body = await readJsonBody(request, MAX_BODY_BYTES);
+  countToolCallResponse(body, response, options.toolCalls);
   if (!options.sessionStore) {
     await dispatcher.modernNodeHandler(normalized, response, body);
     return;

@@ -2,11 +2,13 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { registerAllPrompts } from "./prompts/registry.js";
 import { type LiveResourceHub, registerLiveResources } from "./resources/live-resources.js";
 import { registerAllResources } from "./resources/registry.js";
+import type { ToolCallTracker } from "./ToolCallTracker.js";
 import {
   attachRequestStateStore,
   ELICITATION_TIMEOUT_MS,
 } from "./tools/_shared/confirmation/elicitation.js";
 import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js";
+import { trackToolCalls } from "./tools/_shared/track-tool-calls.js";
 import { type RegistryOptions, registerAllTools } from "./tools/registry.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -20,6 +22,7 @@ export interface BuildServerOptions extends RegistryOptions {
   era?: "legacy" | "modern";
   /** True on STDIO modern connections where `sendResourceUpdated` bridges to `StdioListenRouter`. */
   forwardModernNotifications?: boolean;
+  toolCalls?: ToolCallTracker;
 }
 
 /**
@@ -40,6 +43,9 @@ export function buildServer(options: BuildServerOptions): McpServer {
     },
   );
   attachRequestStateStore(server, requestStateStore);
+  if (options.toolCalls) {
+    trackToolCalls(server, options.toolCalls);
+  }
   registerAllTools(server, options);
   registerAllResources(server, options);
   registerAllPrompts(server);

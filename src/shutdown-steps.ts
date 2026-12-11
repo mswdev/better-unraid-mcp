@@ -1,6 +1,7 @@
 import type { ShutdownStep } from "./shutdown-types.js";
 
 export interface ShutdownResources {
+  toolCalls: { drain(): Promise<void> };
   transport: { close(): Promise<void> };
   history: { dispose(): void } | null;
   feed: { dispose(): void };
@@ -8,8 +9,11 @@ export interface ShutdownResources {
 }
 
 export function buildShutdownSteps(resources: ShutdownResources): ShutdownStep[] {
-  const { transport, history, feed, shell } = resources;
-  const steps: ShutdownStep[] = [{ name: "MCP transport", close: () => transport.close() }];
+  const { toolCalls, transport, history, feed, shell } = resources;
+  const steps: ShutdownStep[] = [
+    { name: "running tool calls", close: () => toolCalls.drain() },
+    { name: "MCP transport", close: () => transport.close() },
+  ];
   if (history) {
     steps.push({ name: "metrics history", close: () => history.dispose() });
   }

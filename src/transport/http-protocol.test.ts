@@ -7,12 +7,21 @@ import { LiveSnapshotStore } from "../graphql/live-store.js";
 import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
 import { LiveResourceHub } from "../resources/live-resources.js";
 import { buildServer } from "../server.js";
+import { ToolCallTracker } from "../ToolCallTracker.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
 import { AuthFailureTracker } from "./AuthFailureTracker.js";
 import { startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
-import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
+import {
+  createHeldTool,
+  createSlowToolServer,
+  HELD_TOOL_NAME,
+  SLOW_TOOL_NAME,
+  SLOW_TOOL_OUTPUT,
+  waitSeveralTurns,
+  watchSettled,
+} from "./test-support.js";
 
 const noopLogger = {
   info() {},
@@ -814,4 +823,86 @@ describe("HTTP handle close order", () => {
     const message = await readJsonRpcMessage(response);
     expect(message.result).toMatchObject({ resultType: "complete" });
   });
+});
+
+const LARGE_RESULT_CHARS = 2_000_000;
+
+async function startDrainingHarness(mode: { sessions: boolean }) {
+  const toolCalls = new ToolCallTracker();
+  const large = createHeldTool("x".repeat(LARGE_RESULT_CHARS));
+  const build = (era?: "legacy" | "modern") => {
+    const server = buildServer({
+      client: fakeGraphql().client,
+      shell: null,
+      readOnly: false,
+      schemaApiVersion: "4.37.0",
+      toolCalls,
+      era,
+    });
+    large.register(server);
+    return server;
+  };
+  const sessionStore = mode.sessions
+    ? new SessionStore({ buildServer: () => build("legacy"), logger: noopLogger })
+    : undefined;
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(
+    {
+      buildServer: (ctx) => build(ctx?.era),
+      port: 0,
+      host: "127.0.0.1",
+      authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
+      sessionStore,
+      toolCalls,
+      logger: noopLogger,
+    },
+    (listener) => {
+      nodeServer = createServer(listener);
+      return nodeServer;
+    },
+  );
+  return { baseUrl: mcpUrlOf(nodeServer), toolCalls, large, close: handle.close };
+}
+
+type DrainingHarness = Awaited<ReturnType<typeof startDrainingHarness>>;
+
+async function drainThenCloseDuringCall(harness: DrainingHarness, client: Client) {
+  const pending = client.callTool({ name: HELD_TOOL_NAME, arguments: {} });
+  await harness.large.started.promise;
+  const draining = watchSettled(harness.toolCalls.drain());
+  await waitSeveralTurns();
+  const isDrainedWhileRunning = draining.isSettled();
+  harness.large.release.resolve();
+  await draining.settled;
+  await harness.close();
+  return { result: await pending, isDrainedWhileRunning };
+}
+
+describe("HTTP shutdown drain", () => {
+  it.each([
+    { label: "a 2026-07-28 client", sessions: false, negotiation: { mode: "auto" as const } },
+    {
+      label: "a 2025-era client on the stateless endpoint",
+      sessions: false,
+      negotiation: undefined,
+    },
+    { label: "a 2025-era client in a session", sessions: true, negotiation: undefined },
+  ])(
+    "delivers a large result to $label when the server drains and then closes",
+    async ({ sessions, negotiation }) => {
+      const harness = await startDrainingHarness({ sessions });
+      const client = new Client(
+        { name: "draining-client", version: "1.0.0" },
+        negotiation ? { versionNegotiation: negotiation } : undefined,
+      );
+      await client.connect(new StreamableHTTPClientTransport(harness.baseUrl));
+
+      const { result, isDrainedWhileRunning } = await drainThenCloseDuringCall(harness, client);
+
+      const content = result.content as Array<{ type: string; text: string }>;
+      expect(isDrainedWhileRunning).toBe(false);
+      expect(content[0].text).toHaveLength(LARGE_RESULT_CHARS);
+      await client.close();
+    },
+  );
 });

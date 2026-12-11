@@ -14,6 +14,7 @@ import { buildServer } from "./server.js";
 import { SshShellExecutor } from "./shell/executor.js";
 import { buildShutdownSteps } from "./shutdown-steps.js";
 import { startNodeTimer } from "./start-node-timer.js";
+import { ToolCallTracker } from "./ToolCallTracker.js";
 import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js";
 import { registerSecretValues } from "./tools/_shared/redact.js";
 import type { RegistryOptions } from "./tools/registry.js";
@@ -58,6 +59,7 @@ interface AppDependencies {
   feed: SubscriptionFeed;
   history: MetricsHistoryRecorder | null;
   ssh: SshShellExecutor | null;
+  toolCalls: ToolCallTracker;
 }
 
 interface SharedResources {
@@ -97,6 +99,7 @@ function buildAppDependencies(env: Env, logger: Logger): AppDependencies {
     feed,
     history,
     ssh,
+    toolCalls: new ToolCallTracker(),
     liveHub: new LiveResourceHub({ feed, store: liveStore }),
     requestStateStore: new RequestStateStore(),
     registryOptions: buildRegistryOptions(env, { feed, liveStore, history, ssh }),
@@ -113,6 +116,7 @@ function installGracefulShutdown(
     startTimer: startNodeTimer,
     logger: deps.logger,
     steps: buildShutdownSteps({
+      toolCalls: deps.toolCalls,
       transport,
       history: deps.history,
       feed: deps.feed,
@@ -154,6 +158,7 @@ function startStdioTransport(deps: AppDependencies) {
         ...deps.registryOptions,
         liveHub: deps.liveHub,
         requestStateStore: deps.requestStateStore,
+        toolCalls: deps.toolCalls,
         era: ctx?.era,
         forwardModernNotifications: ctx?.era === "modern",
       }),
@@ -163,20 +168,20 @@ function startStdioTransport(deps: AppDependencies) {
 }
 
 function buildSessionStore(deps: AppDependencies): SessionStore | undefined {
-  const { env, registryOptions, liveHub, requestStateStore, logger } = deps;
+  const { env, registryOptions, liveHub, requestStateStore, toolCalls, logger } = deps;
   if (!env.MCP_HTTP_SESSIONS) {
     return undefined;
   }
   return new SessionStore({
     buildServer: () =>
-      buildServer({ ...registryOptions, liveHub, requestStateStore, era: "legacy" }),
+      buildServer({ ...registryOptions, liveHub, requestStateStore, toolCalls, era: "legacy" }),
     logger,
   });
 }
 
 /** Starts the HTTP transport with its auth warning and optional session store. */
 async function startHttpTransport(deps: AppDependencies): Promise<HttpServerHandle> {
-  const { env, registryOptions, liveHub, requestStateStore, logger } = deps;
+  const { env, registryOptions, liveHub, requestStateStore, toolCalls, logger } = deps;
   if (!env.MCP_HTTP_BEARER_TOKEN) {
     logger.warn(
       "HTTP transport is running WITHOUT authentication (MCP_HTTP_ALLOW_UNAUTHENTICATED=true)",
@@ -188,6 +193,7 @@ async function startHttpTransport(deps: AppDependencies): Promise<HttpServerHand
         ...registryOptions,
         liveHub,
         requestStateStore,
+        toolCalls,
         era: ctx?.era,
         forwardModernNotifications: false,
       }),
@@ -198,6 +204,7 @@ async function startHttpTransport(deps: AppDependencies): Promise<HttpServerHand
     authFailures: new AuthFailureTracker({ logger, now: () => performance.now() }),
     sessionStore: buildSessionStore(deps),
     liveHub,
+    toolCalls,
     logger,
   });
 }

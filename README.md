@@ -587,7 +587,7 @@ The container starts as root for two reasons. Unraid's Tailscale option runs a h
 
 The default root start needs three of Docker's default capabilities: `SETUID` and `SETGID` to switch to `node`, and `CHOWN` when the mapped `/data` or `MCP_DATA_DIR` has the wrong owner. With `cap_drop: [ALL]`, either add back `cap_add: [CHOWN, SETUID, SETGID]`, or run with `user: "1000:1000"`. With `user`, the entrypoint neither secures `/data` nor hands over `MCP_DATA_DIR`, so keep the mapped folder root-owned yourself, and Unraid's Tailscale option does not start.
 
-Once the server has logged that it is ready, `docker stop`'s SIGTERM makes it close its connections and exit within 5 seconds, inside Docker's default 10-second grace period.
+Once the server has logged that it is ready, `docker stop`'s SIGTERM makes it answer new tool calls with an error saying it is shutting down, wait for running calls to finish and their results to be sent, close its connections and exit 0, all within 5 seconds and so inside Docker's default 10-second grace period. A call still running after 5 seconds is cut off, and the server exits 1.
 
 To run the image as a local stdio server instead, set `MCP_TRANSPORT=stdio` and keep stdin open with `-i`. Stdio mode needs no bearer token:
 
