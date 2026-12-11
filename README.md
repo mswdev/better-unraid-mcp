@@ -558,7 +558,7 @@ The limit is keyed on the address that connects to the server, so behind a rever
 
 ### Docker (HTTP transport)
 
-The image runs the HTTP transport by default (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without an `MCP_HTTP_BEARER_TOKEN` of at least 32 characters:
+The image runs the HTTP transport by default (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without an `MCP_HTTP_BEARER_TOKEN` of at least 32 characters, unless the token is unset and `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`:
 
 ```yaml
 services:
