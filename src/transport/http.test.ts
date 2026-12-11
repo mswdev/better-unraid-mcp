@@ -734,13 +734,25 @@ describe("startHttp", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("schedules no session sweeper in stateless mode", async () => {
+  it("schedules no sweeper in stateless mode without a bearer token", async () => {
     vi.useFakeTimers();
     const { factory } = fakeHttpServer("listening");
 
     await startHttp(options, factory);
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("schedules only the session sweeper when sessions are on and no bearer token is set", async () => {
+    vi.useFakeTimers();
+    const sessionStore = new SessionStore({ buildServer: failingBuildServer, logger: noopLogger });
+    const { factory } = fakeHttpServer("listening");
+
+    const handle = await startHttp({ ...options, sessionStore }, factory);
+    const timersWhileRunning = vi.getTimerCount();
+    await handle.close();
+
+    expect(timersWhileRunning).toBe(1);
   });
 
   it("keeps sweeping idle sessions on every interval in session mode", async () => {
@@ -1196,17 +1208,24 @@ describe("startHttp failed-authentication sweeper", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("runs and clears both sweepers when sessions and a bearer token are set", async () => {
+  it("sweeps idle sessions and ended authentication windows on each run and stops on close", async () => {
     vi.useFakeTimers();
-    const { limited } = limitedOptions({ nowMs: 0 });
-    const sessionStore = new SessionStore({ buildServer: failingBuildServer, logger: noopLogger });
+    const clock = { nowMs: 0 };
+    const { sessionStore, openSession } = clockedSessionStore(clock);
+    const { limited, calls: logCalls, authFailures } = limitedOptions(clock);
+    await openSession();
     const { factory } = fakeHttpServer("listening");
-
     const handle = await startHttp({ ...limited, sessionStore }, factory);
-    const timersWhileRunning = vi.getTimerCount();
+
+    authFailures.record({ source: THROTTLED_ADDRESS, kind: "invalid" });
+    clock.nowMs += Math.max(SESSION_IDLE_EXPIRY_MS, AUTH_FAILURE_WINDOW_MS) + 1;
+    await vi.advanceTimersByTimeAsync(SESSION_SWEEP_INTERVAL_MS);
+    const sessionsAfterSweep = sessionStore.size();
+    const summariesAfterSweep = summaryFields(logCalls).length;
     await handle.close();
 
-    expect(timersWhileRunning).toBe(2);
+    expect(sessionsAfterSweep).toBe(0);
+    expect(summariesAfterSweep).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
