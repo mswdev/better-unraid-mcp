@@ -94,6 +94,8 @@ const EnvObjectSchema = z.object({
   UNRAID_SSH_IDLE_SECONDS: z.coerce.number().int().positive().default(DEFAULT_SSH_IDLE_SECONDS),
 });
 
+export const ENV_VARIABLE_NAMES = EnvObjectSchema.keyof().options;
+
 type ParsedEnv = z.output<typeof EnvObjectSchema>;
 
 interface EnvIssue {
