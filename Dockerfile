@@ -20,10 +20,11 @@ ENV NODE_ENV=production \
     MCP_HTTP_PORT=3000 \
     MCP_DATA_DIR=/data/server
 WORKDIR /app
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY --from=build --chown=node:node /app/schema ./schema
+# Owned by root and readable by every user: the server can run this code but not change it.
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/schema ./schema
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/better-unraid-mcp-entrypoint
 # Map /data to a host folder (on Unraid, under appdata) so its contents survive updates.
 # /data stays root-owned so the server cannot move or replace what root keeps there, such as
