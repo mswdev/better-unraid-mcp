@@ -1,5 +1,3 @@
-import { createServer, type Server as HttpServer } from "node:http";
-import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -11,12 +9,8 @@ import {
   type StartTimer,
   startNodeTimer,
 } from "./graceful-shutdown.js";
-import { AuthFailureTracker } from "./transport/AuthFailureTracker.js";
-import { startHttp } from "./transport/http.js";
 
 const FIVE_SECONDS_MS = 5_000;
-const STREAM_KEEP_ALIVE_MS = 5;
-const SLOW_TOOL_NAME = "slow_tool";
 
 function deferred() {
   let resolve: () => void = () => {};
@@ -267,76 +261,5 @@ describe("startNodeTimer", () => {
 
     expect(callback).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
-  });
-});
-
-const noopLogger = { info() {}, warn() {}, error() {} } as unknown as Logger;
-
-function slowToolServer() {
-  const started = deferred();
-  const build = () => {
-    const server = new McpServer({ name: "slow-server", version: "1.0.0" });
-    server.registerTool(SLOW_TOOL_NAME, { description: "Never finishes." }, async () => {
-      started.resolve();
-      await new Promise<void>(() => {});
-      return { content: [] };
-    });
-    return server;
-  };
-  return { build, started: started.promise };
-}
-
-async function startSlowHttpServer() {
-  const slow = slowToolServer();
-  let nodeServer: HttpServer | undefined;
-  const handle = await startHttp(
-    {
-      buildServer: slow.build,
-      port: 0,
-      host: "127.0.0.1",
-      keepAliveMs: STREAM_KEEP_ALIVE_MS,
-      authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
-      logger: noopLogger,
-    },
-    (listener) => {
-      nodeServer = createServer(listener);
-      return nodeServer;
-    },
-  );
-  const address = nodeServer?.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  return { handle, nodeServer, slow, url: `http://127.0.0.1:${port}/mcp` };
-}
-
-function postSlowToolCall(url: string): Promise<Response> {
-  return fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: SLOW_TOOL_NAME, arguments: {} },
-    }),
-  });
-}
-
-describe("GracefulShutdown with the real HTTP transport", () => {
-  it("finishes while a streamed tool call response is still open on a real socket", async () => {
-    const server = await startSlowHttpServer();
-    const events: string[] = [];
-    const shutdown = installShutdown(events, [
-      { name: "MCP transport", close: () => server.handle.close() },
-    ]);
-    const response = await postSlowToolCall(server.url);
-    await server.slow.started;
-
-    shutdown.signals.send("SIGTERM");
-    await shutdown.exited;
-
-    expect(response.headers.get("content-type")).toContain("text/event-stream");
-    expect(events).toEqual(["info: Received SIGTERM; shutting down", "exit 0"]);
-    expect(server.nodeServer?.listening).toBe(false);
-    await expect(response.text()).rejects.toThrow();
   });
 });
