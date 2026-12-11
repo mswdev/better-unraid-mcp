@@ -494,12 +494,13 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | `MCP_TRANSPORT` | no | `stdio` | `stdio` (local clients) or `http` (remote clients). |
 | `MCP_HTTP_PORT` | no | `3000` | Port for the `http` transport. |
 | `MCP_HTTP_HOST` | no | `127.0.0.1` | Bind address for the `http` transport. |
-| `MCP_HTTP_ALLOWED_HOSTS` | no | | Comma-separated `Host` allow-list; turns on DNS-rebinding protection. |
+| `MCP_HTTP_ALLOWED_HOSTS` | no | | Comma-separated `Host` allow-list; turns on DNS-rebinding protection. The host of `MCP_PUBLIC_URL` is added to it automatically. |
+| `MCP_PUBLIC_URL` | no | | The public address your clients use for the MCP endpoint, such as `https://mcp.example.com/mcp` or `https://mcp.example.com:8443/mcp`. It must be `https`, with the path exactly `/mcp` at the host root (no prefix such as `/unraid/mcp`) and no username, password, query string, or fragment; otherwise the server refuses to start. When `MCP_HTTP_ALLOWED_HOSTS` is set, this URL's host (with its port, unless it is 443) is added to that allow-list. Setting it alone leaves the allow-list off. |
 | `UNRAID_ALLOW_SELF_SIGNED` | no | `false` | Set `true` only for a self-signed TLS certificate on the LAN. |
 | `MCP_READ_ONLY` | no | `false` | Set `true` to register only the read-only tools. |
 | `MCP_METRICS_HISTORY` | no | `false` | Set `true` to record CPU, memory, and network history in memory (30-second min/avg/max buckets, 24 hours, cleared on restart) for `metrics_history` and `unraid://live/history`. Keeps one WebSocket open to the server. |
-| `MCP_HTTP_BEARER_TOKEN` | http | | Required for the `http` transport: clients must send `Authorization: Bearer <token>`. |
-| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | no | `false` | Explicit opt-in to run the `http` transport with no auth (trusted networks only). |
+| `MCP_HTTP_BEARER_TOKEN` | http | | Required for the `http` transport: clients must send `Authorization: Bearer <token>`. It must be at least 32 characters, or the server refuses to start in `http` mode; generate one with `openssl rand -hex 32`. |
+| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | no | `false` | Explicit opt-in to run the `http` transport with no auth (trusted networks only). Has no effect while `MCP_HTTP_BEARER_TOKEN` is set: a token that is set is always enforced, and the 32-character minimum still applies. |
 | `LOG_LEVEL` | no | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. |
 | `UNRAID_SSH_HOST` | no | | Turns on every tool marked SSH above, plus the SSH fallback for `docker_stats`. Requires a password or key path. |
 | `UNRAID_SSH_PORT` | no | `22` | SSH port. |
@@ -507,41 +508,56 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | `UNRAID_SSH_PASSWORD` | no | | SSH password. Prefer `UNRAID_SSH_KEY_PATH` where you can. |
 | `UNRAID_SSH_KEY_PATH` | no | | Path to an SSH private key file (readable by the MCP server process). |
 | `UNRAID_SSH_IDLE_SECONDS` | no | `90` | Idle seconds before the persistent SSH connection closes (it reconnects when next needed). |
-| `MCP_HTTP_SESSIONS` | no | `false` | Set `true` to enable stateful HTTP sessions (`mcp-session-id`, `GET` SSE, `DELETE`) for 2025-era HTTP clients alongside stateless `2026-07-28`. |
+| `MCP_HTTP_SESSIONS` | no | `false` | Set `true` to enable stateful HTTP sessions (`mcp-session-id`, `GET` SSE, `DELETE`) for 2025-era HTTP clients alongside stateless `2026-07-28`. Without it, `/mcp` serves only `POST`. |
 
-See [`.env.example`](.env.example) for a copy-paste template.
+A variable that is empty or only whitespace counts as unset: its default applies, and a required one stops startup as if it were missing. See [`.env.example`](.env.example) for a copy-paste template.
 
 ## Remote HTTP transport
 
 For remote or hosted clients, run over Streamable HTTP instead of stdio:
 
 ```bash
+export MCP_HTTP_BEARER_TOKEN="$(openssl rand -hex 32)"
 MCP_TRANSPORT=http \
-MCP_HTTP_BEARER_TOKEN=some-long-random-token \
 UNRAID_API_URL=https://tower.local/graphql \
 UNRAID_API_KEY=your-api-key \
 npx -y better-unraid-mcp@latest
 ```
 
-The MCP endpoint is then `POST http://host:3000/mcp`, and every request must carry the token:
+The MCP endpoint is then `POST http://host:3000/mcp`, and every MCP request must carry the token. Answers come back as an SSE stream (`text/event-stream`), so the `Accept` header lists it alongside `application/json`:
 
 ```bash
 curl -X POST http://host:3000/mcp \
-  -H "Authorization: Bearer some-long-random-token" \
+  -H "Authorization: Bearer $MCP_HTTP_BEARER_TOKEN" \
   -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
 By default the HTTP endpoint runs statelessly: `2026-07-28` clients negotiate via `server/discover` and get full support for in-band `input_required` confirmations, SSE progress notifications, and `subscriptions/listen` resource streams with no `mcp-session-id`, while 2025-era requests are handled statelessly per POST. Set `MCP_HTTP_SESSIONS=true` when 2025-era HTTP clients need stateful sessions (`mcp-session-id`, server-to-client `elicitation/create` / `resources/subscribe` over `GET` SSE, and `DELETE` teardown, with 5-minute idle expiry); stateless `2026-07-28` traffic continues to be served on the same `/mcp` endpoint without creating sessions.
 
-The server **refuses to start** in HTTP mode without `MCP_HTTP_BEARER_TOKEN`. To run an open endpoint on a trusted network on purpose, set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the server logs a warning at startup. Requests without a matching token get a 401, and the token comparison is constant-time.
+On the stateless endpoint, every successful answer to a request is an SSE stream. While a tool call runs, the server writes a `: keepalive` comment every 25 seconds (every 15 seconds on session-mode streams) until the result is sent or the client disconnects, so a reverse proxy that closes quiet connections doesn't cut off slow calls such as `user_script_run`, `shell_exec`, or `flash_backup`. Rejected requests still get a JSON error body with their HTTP status.
+
+The server **refuses to start** in HTTP mode without `MCP_HTTP_BEARER_TOKEN`, or with one shorter than 32 characters. To run an open endpoint on a trusted network on purpose, leave the token unset and set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the server logs a warning at startup.
+
+`/mcp` answers a method it doesn't serve with 405 Method Not Allowed and an `Allow` header (`POST`, or `POST, GET, DELETE` with `MCP_HTTP_SESSIONS=true`) before it checks the `Host` header or the token. Without sessions, a client probing `GET /mcp` for an event stream learns from the 405 that there isn't one. Any other path gets 404, except the health endpoint.
+
+With a token set, requests that reach the token check get these answers. The `Bearer` scheme is accepted in any letter case, and the token comparison is constant-time.
+
+- No `Authorization` header: 401 with `WWW-Authenticate: Bearer`, even from an address that is being throttled. It never counts toward the limit below.
+- A wrong token, another scheme, or a malformed header: 401, counted against the connecting address. After 10 of these from one address in a 60-second window, further ones from that address get 429 Too Many Requests with a `Retry-After` header until the window ends.
+- The valid token: never limited, even from an address that is getting 429s.
+
+The limit is keyed on the address that connects to the server, so behind a reverse proxy it is the proxy's address; `X-Forwarded-For` is never used for limiting. Failed sign-ins are logged at `warn` level: one line for the first failure from an address in each window (the address, whether the credential was missing or invalid, and any `X-Forwarded-For` value, marked unverified), then a summary of the missing, invalid, and throttled counts after the window ends. The token and the `Authorization` header are never logged.
+
+`GET /healthz` answers 200 with `{"status":"ok"}`, and `HEAD /healthz` sends the same headers with no body, for health checks. It needs no token, skips the `Host` allow-list, makes no call to Unraid, and logs nothing per request; other methods get 405. A 200 shows that the HTTP listener is up, not that Unraid is reachable.
 
 > [!WARNING]
 > Every request uses your privileged Unraid API key upstream. The server binds to localhost by default. To expose it further (including to cloud clients such as ChatGPT connectors), put TLS in front with a reverse proxy and set `MCP_HTTP_ALLOWED_HOSTS` for DNS-rebinding protection. Never expose the endpoint unauthenticated to an untrusted network.
 
 ### Docker (HTTP transport)
 
-The image runs only the HTTP transport (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without `MCP_HTTP_BEARER_TOKEN`:
+The image runs only the HTTP transport (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without an `MCP_HTTP_BEARER_TOKEN` of at least 32 characters:
 
 ```yaml
 services:
