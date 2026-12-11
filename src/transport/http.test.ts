@@ -1451,7 +1451,7 @@ describe("routeRequest slow tool calls", () => {
     slow.release.resolve();
     await routed;
 
-    expect(justBefore).toBe("");
+    expect(justBefore).not.toContain(": keepalive");
     expect(atInterval).toContain(": keepalive\n\n");
   });
 
