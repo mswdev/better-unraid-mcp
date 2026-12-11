@@ -619,7 +619,7 @@ function recordingLogger() {
       errors.push(message);
       signalError();
     },
-    warn: (message: string) => warns.push(message),
+    warn: (_details: unknown, message: string) => warns.push(message),
   } as unknown as Logger;
   return { logger, infos, warns, errors, errorLogged };
 }
