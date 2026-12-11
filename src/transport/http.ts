@@ -137,7 +137,7 @@ export function requestPath(request: IncomingMessage): string {
 
 function writeJsonRpcError(
   response: ServerResponse,
-  details: { status: number; code: number; message: string },
+  details: { status: number; code: number; message: string; headers?: Record<string, string> },
 ): void {
   if (response.headersSent) {
     response.end();
@@ -148,41 +148,27 @@ function writeJsonRpcError(
     error: { code: details.code, message: details.message },
     id: null,
   });
-  response.writeHead(details.status, { "content-type": "application/json" }).end(body);
+  response
+    .writeHead(details.status, { "content-type": "application/json", ...details.headers })
+    .end(body);
 }
 
 function writeUnauthorized(response: ServerResponse): void {
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    error: {
-      code: JSON_RPC_UNAUTHORIZED,
-      message: "Unauthorized: missing or invalid bearer token",
-    },
-    id: null,
+  writeJsonRpcError(response, {
+    status: STATUS_UNAUTHORIZED,
+    code: JSON_RPC_UNAUTHORIZED,
+    message: "Unauthorized: missing or invalid bearer token",
+    headers: { "www-authenticate": "Bearer" },
   });
-  response
-    .writeHead(STATUS_UNAUTHORIZED, {
-      "content-type": "application/json",
-      "www-authenticate": "Bearer",
-    })
-    .end(body);
 }
 
 function writeTooManyAuthFailures(response: ServerResponse, retryAfterSeconds: number): void {
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    error: {
-      code: JSON_RPC_TOO_MANY_REQUESTS,
-      message: "Too many failed authentication attempts; retry later",
-    },
-    id: null,
+  writeJsonRpcError(response, {
+    status: STATUS_TOO_MANY_REQUESTS,
+    code: JSON_RPC_TOO_MANY_REQUESTS,
+    message: "Too many failed authentication attempts; retry later",
+    headers: { "retry-after": String(retryAfterSeconds) },
   });
-  response
-    .writeHead(STATUS_TOO_MANY_REQUESTS, {
-      "content-type": "application/json",
-      "retry-after": String(retryAfterSeconds),
-    })
-    .end(body);
 }
 
 function rejectUnauthenticated(
@@ -199,17 +185,12 @@ function rejectUnauthenticated(
 }
 
 function writeMethodNotAllowed(response: ServerResponse, allowedMethods: readonly string[]): void {
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    error: { code: JSON_RPC_METHOD_NOT_ALLOWED, message: "Method not allowed" },
-    id: null,
+  writeJsonRpcError(response, {
+    status: STATUS_METHOD_NOT_ALLOWED,
+    code: JSON_RPC_METHOD_NOT_ALLOWED,
+    message: "Method not allowed",
+    headers: { allow: allowedMethods.join(", ") },
   });
-  response
-    .writeHead(STATUS_METHOD_NOT_ALLOWED, {
-      "content-type": "application/json",
-      allow: allowedMethods.join(", "),
-    })
-    .end(body);
 }
 
 function writeNotFound(response: ServerResponse): void {
