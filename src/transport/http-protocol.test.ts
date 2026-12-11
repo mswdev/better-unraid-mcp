@@ -1,5 +1,6 @@
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { describe, expect, it, vi } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
@@ -11,7 +12,7 @@ import { ToolCallTracker } from "../ToolCallTracker.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
 import { AuthFailureTracker } from "./AuthFailureTracker.js";
-import { startHttp } from "./http.js";
+import { type HttpTransportOptions, startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
 import {
   createHeldTool,
@@ -84,64 +85,68 @@ type HarnessOptions = {
   allowedHosts?: string[];
   bearerToken?: string;
   now?: () => number;
+  toolCalls?: ToolCallTracker;
+  registerExtraTools?: (server: McpServer) => void;
 };
 
-async function startRealHttpHarness(options: HarnessOptions = {}) {
+const LIVE_STORE_NOW_MS = 1_000;
+const ANY_FREE_PORT = 0;
+
+function buildHarnessServers(options: HarnessOptions) {
   const { feed, subs } = fakeFeed();
   const { client, calls } = fakeGraphql();
-  const liveStore = new LiveSnapshotStore(() => 1_000);
+  const liveStore = new LiveSnapshotStore(() => LIVE_STORE_NOW_MS);
   const liveHub = new LiveResourceHub({ feed, store: liveStore });
-  const requestStateStore = new RequestStateStore({
-    key: "0123456789abcdef0123456789abcdef",
-  });
-
-  const makeRegistry = (era?: "legacy" | "modern") => ({
-    client,
-    shell: null,
-    readOnly: false,
-    schemaApiVersion: "4.37.0",
-    history: null,
-    feed,
-    liveStore,
-    liveHub,
-    requestStateStore,
-    era,
-    forwardModernNotifications: false,
-  });
-
-  const sessionStore = options.sessions
-    ? new SessionStore({
-        buildServer: () => buildServer(makeRegistry("legacy")),
-        logger: noopLogger,
-      })
-    : undefined;
-
-  let nodeServer: HttpServer | undefined;
-  const handle = await startHttp(
-    {
-      buildServer: (ctx) => buildServer(makeRegistry(ctx?.era)),
-      port: 0,
-      host: "127.0.0.1",
-      allowedHosts: options.allowedHosts,
-      bearerToken: options.bearerToken,
-      authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
-      sessionStore,
+  const requestStateStore = new RequestStateStore({ key: "0123456789abcdef0123456789abcdef" });
+  const build = (era?: "legacy" | "modern") => {
+    const server = buildServer({
+      client,
+      shell: null,
+      readOnly: false,
+      schemaApiVersion: "4.37.0",
+      history: null,
+      feed,
+      liveStore,
       liveHub,
-      logger: noopLogger,
-    },
-    (listener) => {
-      nodeServer = createServer(listener);
-      return nodeServer;
-    },
-  );
-  return {
-    baseUrl: mcpUrlOf(nodeServer),
-    subs,
-    calls,
-    liveStore,
-    sessionStore,
-    close: handle.close,
+      requestStateStore,
+      era,
+      forwardModernNotifications: false,
+      toolCalls: options.toolCalls,
+    });
+    options.registerExtraTools?.(server);
+    return server;
   };
+  return { build, subs, calls, liveStore, liveHub };
+}
+
+async function listenOnRealSocket(httpOptions: HttpTransportOptions) {
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(httpOptions, (listener) => {
+    nodeServer = createServer(listener);
+    return nodeServer;
+  });
+  return { baseUrl: mcpUrlOf(nodeServer), close: handle.close };
+}
+
+async function startRealHttpHarness(options: HarnessOptions = {}) {
+  const servers = buildHarnessServers(options);
+  const sessionStore = options.sessions
+    ? new SessionStore({ buildServer: () => servers.build("legacy"), logger: noopLogger })
+    : undefined;
+  const listening = await listenOnRealSocket({
+    buildServer: (ctx) => servers.build(ctx?.era),
+    port: ANY_FREE_PORT,
+    host: "127.0.0.1",
+    allowedHosts: options.allowedHosts,
+    bearerToken: options.bearerToken,
+    authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
+    sessionStore,
+    liveHub: servers.liveHub,
+    toolCalls: options.toolCalls,
+    logger: noopLogger,
+  });
+  const { subs, calls, liveStore } = servers;
+  return { ...listening, subs, calls, liveStore, sessionStore };
 }
 
 function modernHeaders(extra: Record<string, string> = {}) {
@@ -827,54 +832,21 @@ describe("HTTP handle close order", () => {
 
 const LARGE_RESULT_CHARS = 2_000_000;
 
-async function startDrainingHarness(mode: { sessions: boolean }) {
-  const toolCalls = new ToolCallTracker();
-  const large = createHeldTool("x".repeat(LARGE_RESULT_CHARS));
-  const build = (era?: "legacy" | "modern") => {
-    const server = buildServer({
-      client: fakeGraphql().client,
-      shell: null,
-      readOnly: false,
-      schemaApiVersion: "4.37.0",
-      toolCalls,
-      era,
-    });
-    large.register(server);
-    return server;
-  };
-  const sessionStore = mode.sessions
-    ? new SessionStore({ buildServer: () => build("legacy"), logger: noopLogger })
-    : undefined;
-  let nodeServer: HttpServer | undefined;
-  const handle = await startHttp(
-    {
-      buildServer: (ctx) => build(ctx?.era),
-      port: 0,
-      host: "127.0.0.1",
-      authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
-      sessionStore,
-      toolCalls,
-      logger: noopLogger,
-    },
-    (listener) => {
-      nodeServer = createServer(listener);
-      return nodeServer;
-    },
-  );
-  return { baseUrl: mcpUrlOf(nodeServer), toolCalls, large, close: handle.close };
-}
+type DrainingCall = {
+  toolCalls: ToolCallTracker;
+  large: ReturnType<typeof createHeldTool>;
+  close: () => Promise<void>;
+};
 
-type DrainingHarness = Awaited<ReturnType<typeof startDrainingHarness>>;
-
-async function drainThenCloseDuringCall(harness: DrainingHarness, client: Client) {
+async function drainThenCloseDuringCall(call: DrainingCall, client: Client) {
   const pending = client.callTool({ name: HELD_TOOL_NAME, arguments: {} });
-  await harness.large.started.promise;
-  const draining = watchSettled(harness.toolCalls.drain());
+  await call.large.started.promise;
+  const draining = watchSettled(call.toolCalls.drain());
   await waitSeveralTurns();
   const isDrainedWhileRunning = draining.isSettled();
-  harness.large.release.resolve();
+  call.large.release.resolve();
   await draining.settled;
-  await harness.close();
+  await call.close();
   return { result: await pending, isDrainedWhileRunning };
 }
 
@@ -890,14 +862,23 @@ describe("HTTP shutdown drain", () => {
   ])(
     "delivers a large result to $label when the server drains and then closes",
     async ({ sessions, negotiation }) => {
-      const harness = await startDrainingHarness({ sessions });
+      const toolCalls = new ToolCallTracker();
+      const large = createHeldTool("x".repeat(LARGE_RESULT_CHARS));
+      const harness = await startRealHttpHarness({
+        sessions,
+        toolCalls,
+        registerExtraTools: large.register,
+      });
       const client = new Client(
         { name: "draining-client", version: "1.0.0" },
         negotiation ? { versionNegotiation: negotiation } : undefined,
       );
       await client.connect(new StreamableHTTPClientTransport(harness.baseUrl));
 
-      const { result, isDrainedWhileRunning } = await drainThenCloseDuringCall(harness, client);
+      const { result, isDrainedWhileRunning } = await drainThenCloseDuringCall(
+        { toolCalls, large, close: harness.close },
+        client,
+      );
 
       const content = result.content as Array<{ type: string; text: string }>;
       expect(isDrainedWhileRunning).toBe(false);
