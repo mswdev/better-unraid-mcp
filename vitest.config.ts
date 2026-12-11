@@ -17,6 +17,7 @@ export default defineConfig({
         "src/types/unraid/**",
         // Helpers used only by tests.
         "src/tools/_shared/test-support.ts",
+        "src/transport/test-support.ts",
         // Process entry point: reads the environment and wires transports together.
         "src/index.ts",
       ],

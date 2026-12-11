@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   type NodeMcpRequestHandler,
@@ -16,24 +15,36 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { LiveResourceHub } from "../resources/live-resources.js";
+import type { AuthFailureTracker } from "./AuthFailureTracker.js";
+import { AUTH_FAILURE_SWEEP_INTERVAL_MS } from "./auth-failure-limits.js";
+import type { AuthFailureKind } from "./auth-failure-types.js";
+import { authorizeRequest } from "./authorization.js";
+import { describeAuthFailure } from "./describe-auth-failure.js";
+import { answerHealthCheck, HEALTH_CHECK_PATH } from "./health-check.js";
 import { isAllowedHost } from "./host-guard.js";
 import { SESSION_SWEEP_INTERVAL_MS, type SessionStore } from "./http-sessions.js";
 import { wrapHandlerWithLiveHub } from "./live-stream-bridge.js";
 
 const MCP_PATH = "/mcp";
+const UNPARSEABLE_PATH = "";
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_FORBIDDEN = 403;
 const STATUS_NOT_FOUND = 404;
+const STATUS_METHOD_NOT_ALLOWED = 405;
 const STATUS_PAYLOAD_TOO_LARGE = 413;
+const STATUS_TOO_MANY_REQUESTS = 429;
 const STATUS_SERVER_ERROR = 500;
 const JSON_RPC_PARSE_ERROR = -32700;
 const JSON_RPC_INTERNAL_ERROR = -32603;
 const JSON_RPC_UNAUTHORIZED = -32001;
 const JSON_RPC_FORBIDDEN = -32000;
+const JSON_RPC_METHOD_NOT_ALLOWED = -32000;
+const JSON_RPC_TOO_MANY_REQUESTS = -32000;
 const MAX_BODY_BYTES = 1_000_000;
-const BEARER_PREFIX = "Bearer ";
-const SESSION_METHODS = new Set(["POST", "GET", "DELETE"]);
+const SSE_KEEP_ALIVE_MS = 25_000;
+const STATELESS_MCP_METHODS: readonly string[] = ["POST"];
+const SESSION_MCP_METHODS: readonly string[] = ["POST", "GET", "DELETE"];
 
 /** Options controlling the Streamable HTTP server (modern 2026-07-28 + legacy fallback/sessions). */
 export interface HttpTransportOptions {
@@ -42,10 +53,12 @@ export interface HttpTransportOptions {
   host: string;
   allowedHosts?: string[];
   bearerToken?: string;
+  authFailures: AuthFailureTracker;
   /** When present, 2025-era requests route through stateful MCP sessions alongside stateless 2026-07-28. */
   sessionStore?: SessionStore;
   liveHub?: LiveResourceHub;
   eventBus?: ServerEventBus;
+  keepAliveMs?: number;
   logger: Logger;
 }
 
@@ -66,6 +79,8 @@ export interface HttpServerHandle {
   close(): Promise<void>;
 }
 
+type Sweeper = ReturnType<typeof setInterval>;
+
 interface HttpDispatcher {
   modernNodeHandler: NodeMcpRequestHandler;
   close(): Promise<void>;
@@ -76,8 +91,8 @@ const dispatcherCache = new WeakMap<HttpTransportOptions, HttpDispatcher>();
 /** Thrown when a request body exceeds the configured size limit. */
 export class PayloadTooLargeError extends Error {}
 
-function isSupportedMethod(method: string | undefined, sessions: boolean): boolean {
-  return sessions ? SESSION_METHODS.has(method ?? "") : method === "POST";
+function getServedMcpMethods(options: HttpTransportOptions): readonly string[] {
+  return options.sessionStore ? SESSION_MCP_METHODS : STATELESS_MCP_METHODS;
 }
 
 /**
@@ -103,20 +118,18 @@ export async function readJsonBody(request: IncomingMessage, maxBytes: number): 
   return raw.length > 0 ? JSON.parse(raw) : undefined;
 }
 
-/**
- * Returns the request's path without query string or trailing slash.
- *
- * @param request - The incoming HTTP request.
- * @returns The normalized pathname (e.g. `/mcp`).
- */
 export function requestPath(request: IncomingMessage): string {
-  const { pathname } = new URL(request.url ?? "/", "http://localhost");
+  const parsed = URL.parse(request.url ?? "/", "http://localhost");
+  if (!parsed) {
+    return UNPARSEABLE_PATH;
+  }
+  const { pathname } = parsed;
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 }
 
 function writeJsonRpcError(
   response: ServerResponse,
-  details: { status: number; code: number; message: string },
+  details: { status: number; code: number; message: string; headers?: Record<string, string> },
 ): void {
   if (response.headersSent) {
     response.end();
@@ -127,46 +140,49 @@ function writeJsonRpcError(
     error: { code: details.code, message: details.message },
     id: null,
   });
-  response.writeHead(details.status, { "content-type": "application/json" }).end(body);
-}
-
-function tokensMatch(provided: string, expected: string): boolean {
-  const providedDigest = createHash("sha256").update(provided).digest();
-  const expectedDigest = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(providedDigest, expectedDigest);
-}
-
-function extractBearerToken(request: IncomingMessage): string | undefined {
-  const header = request.headers?.authorization;
-  if (typeof header !== "string" || !header.startsWith(BEARER_PREFIX)) {
-    return undefined;
-  }
-  return header.slice(BEARER_PREFIX.length);
-}
-
-function isAuthorized(request: IncomingMessage, expectedToken: string | undefined): boolean {
-  if (expectedToken === undefined) {
-    return true;
-  }
-  const provided = extractBearerToken(request);
-  return provided !== undefined && tokensMatch(provided, expectedToken);
+  response
+    .writeHead(details.status, { "content-type": "application/json", ...details.headers })
+    .end(body);
 }
 
 function writeUnauthorized(response: ServerResponse): void {
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    error: {
-      code: JSON_RPC_UNAUTHORIZED,
-      message: "Unauthorized: missing or invalid bearer token",
-    },
-    id: null,
+  writeJsonRpcError(response, {
+    status: STATUS_UNAUTHORIZED,
+    code: JSON_RPC_UNAUTHORIZED,
+    message: "Unauthorized: missing or invalid bearer token",
+    headers: { "www-authenticate": "Bearer" },
   });
-  response
-    .writeHead(STATUS_UNAUTHORIZED, {
-      "content-type": "application/json",
-      "www-authenticate": "Bearer",
-    })
-    .end(body);
+}
+
+function writeTooManyAuthFailures(response: ServerResponse, retryAfterSeconds: number): void {
+  writeJsonRpcError(response, {
+    status: STATUS_TOO_MANY_REQUESTS,
+    code: JSON_RPC_TOO_MANY_REQUESTS,
+    message: "Too many failed authentication attempts; retry later",
+    headers: { "retry-after": String(retryAfterSeconds) },
+  });
+}
+
+function rejectUnauthenticated(
+  request: IncomingMessage,
+  response: ServerResponse,
+  failure: { kind: AuthFailureKind; authFailures: AuthFailureTracker },
+): void {
+  const verdict = failure.authFailures.record(describeAuthFailure(request, failure.kind));
+  if (verdict.isThrottled) {
+    writeTooManyAuthFailures(response, verdict.retryAfterSeconds);
+    return;
+  }
+  writeUnauthorized(response);
+}
+
+function writeMethodNotAllowed(response: ServerResponse, allowedMethods: readonly string[]): void {
+  writeJsonRpcError(response, {
+    status: STATUS_METHOD_NOT_ALLOWED,
+    code: JSON_RPC_METHOD_NOT_ALLOWED,
+    message: "Method not allowed",
+    headers: { allow: allowedMethods.join(", ") },
+  });
 }
 
 function writeNotFound(response: ServerResponse): void {
@@ -182,6 +198,8 @@ function createDispatcher(options: HttpTransportOptions): HttpDispatcher {
     : undefined;
   const rawHandler = createMcpHandler((ctx) => options.buildServer(ctx), {
     legacy: options.sessionStore ? "reject" : "stateless",
+    responseMode: "sse",
+    keepAliveMs: options.keepAliveMs ?? SSE_KEEP_ALIVE_MS,
     bus: eventBus,
     maxRequestBodySize: MAX_BODY_BYTES,
     onerror: onError,
@@ -279,23 +297,31 @@ function handleRouteFailure(error: unknown, response: ServerResponse, logger: Lo
   });
 }
 
-/**
- * Routes one HTTP request, enforcing method/path, `Host` allow-list, and bearer
- * token checks before dispatching across modern 2026-07-28 and legacy paths.
- *
- * @param request - The incoming HTTP request.
- * @param response - The HTTP response to write.
- * @param options - The transport options (server factory, allowed hosts, logger).
- * @returns A promise that resolves once a response has been written.
- */
 export async function routeRequest(
   request: IncomingMessage,
   response: ServerResponse,
   options: HttpTransportOptions,
 ): Promise<void> {
-  const sessions = options.sessionStore !== undefined;
-  if (!isSupportedMethod(request.method, sessions) || requestPath(request) !== MCP_PATH) {
+  const path = requestPath(request);
+  if (path === HEALTH_CHECK_PATH) {
+    answerHealthCheck(request, response);
+    return;
+  }
+  if (path !== MCP_PATH) {
     writeNotFound(response);
+    return;
+  }
+  await routeMcpRequest(request, response, options);
+}
+
+async function routeMcpRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: HttpTransportOptions,
+): Promise<void> {
+  const servedMethods = getServedMcpMethods(options);
+  if (!servedMethods.includes(request.method ?? "")) {
+    writeMethodNotAllowed(response, servedMethods);
     return;
   }
   if (!isAllowedHost(request.headers?.host, options.allowedHosts)) {
@@ -306,10 +332,22 @@ export async function routeRequest(
     });
     return;
   }
-  if (!isAuthorized(request, options.bearerToken)) {
-    writeUnauthorized(response);
+  const authorization = authorizeRequest(request, options.bearerToken);
+  if (authorization.kind !== "authorized") {
+    rejectUnauthenticated(request, response, {
+      kind: authorization.kind,
+      authFailures: options.authFailures,
+    });
     return;
   }
+  await dispatchMcpRequest(request, response, options);
+}
+
+async function dispatchMcpRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: HttpTransportOptions,
+): Promise<void> {
   try {
     if (request.method === "POST" || !options.sessionStore) {
       await dispatchPost(request, response, options);
@@ -336,17 +374,39 @@ function closeHttpServer(httpServer: HttpServerLike): Promise<void> {
   });
 }
 
+function startSweeper(sweep: () => void, intervalMs: number): Sweeper {
+  const sweeper = setInterval(sweep, intervalMs);
+  sweeper.unref();
+  return sweeper;
+}
+
+function startSweepers(options: HttpTransportOptions): Sweeper[] {
+  const { sessionStore, authFailures } = options;
+  const sweepers: Sweeper[] = [];
+  if (sessionStore) {
+    sweepers.push(startSweeper(() => sessionStore.sweep(), SESSION_SWEEP_INTERVAL_MS));
+  }
+  if (options.bearerToken !== undefined) {
+    sweepers.push(startSweeper(() => authFailures.sweep(), AUTH_FAILURE_SWEEP_INTERVAL_MS));
+  }
+  return sweepers;
+}
+
+function stopSweepers(sweepers: readonly Sweeper[]): void {
+  for (const sweeper of sweepers) {
+    clearInterval(sweeper);
+  }
+}
+
 function buildServerHandle(input: {
   options: HttpTransportOptions;
   httpServer: HttpServerLike;
-  sweeper?: ReturnType<typeof setInterval>;
+  sweepers: readonly Sweeper[];
   dispatcher: HttpDispatcher;
 }): HttpServerHandle {
   return {
     close: async () => {
-      if (input.sweeper) {
-        clearInterval(input.sweeper);
-      }
+      stopSweepers(input.sweepers);
       dispatcherCache.delete(input.options);
       await input.dispatcher.close();
       await closeHttpServer(input.httpServer);
@@ -381,14 +441,9 @@ export function startHttp(
   const dispatcher = getDispatcher(options);
   return new Promise((resolve, reject) => {
     const httpServer = createHttpServer(createRequestListener(options));
-    const sweeper = options.sessionStore
-      ? setInterval(() => options.sessionStore?.sweep(), SESSION_SWEEP_INTERVAL_MS)
-      : undefined;
-    sweeper?.unref?.();
+    const sweepers = startSweepers(options);
     httpServer.on("error", (error) => {
-      if (sweeper) {
-        clearInterval(sweeper);
-      }
+      stopSweepers(sweepers);
       dispatcherCache.delete(options);
       void dispatcher.close();
       options.logger.error({ err: error }, "HTTP server error");
@@ -398,7 +453,7 @@ export function startHttp(
       options.logger.info(
         `better-unraid-mcp ready (http transport on ${options.host}:${options.port}${MCP_PATH})`,
       );
-      resolve(buildServerHandle({ options, httpServer, sweeper, dispatcher }));
+      resolve(buildServerHandle({ options, httpServer, sweepers, dispatcher }));
     });
   });
 }

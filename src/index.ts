@@ -15,6 +15,7 @@ import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js
 import { registerSecretValues } from "./tools/_shared/redact.js";
 import type { RegistryOptions } from "./tools/registry.js";
 import { runConnectionDoctor } from "./tools/system/connection-doctor.js";
+import { AuthFailureTracker } from "./transport/AuthFailureTracker.js";
 import { startHttp } from "./transport/http.js";
 import { SessionStore } from "./transport/http-sessions.js";
 import { startStdio } from "./transport/stdio.js";
@@ -155,6 +156,7 @@ async function startHttpTransport(deps: AppDependencies): Promise<void> {
     host: env.MCP_HTTP_HOST,
     allowedHosts: env.MCP_HTTP_ALLOWED_HOSTS,
     bearerToken: env.MCP_HTTP_BEARER_TOKEN,
+    authFailures: new AuthFailureTracker({ logger, now: () => performance.now() }),
     sessionStore: buildSessionStore(deps),
     liveHub,
     logger,

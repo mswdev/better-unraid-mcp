@@ -1,4 +1,4 @@
-import { createServer, type Server as HttpServer } from "node:http";
+import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Logger } from "pino";
 import { describe, expect, it } from "vitest";
@@ -9,8 +9,10 @@ import { LiveResourceHub } from "../resources/live-resources.js";
 import { buildServer } from "../server.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
+import { AuthFailureTracker } from "./AuthFailureTracker.js";
 import { startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
+import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
 
 const noopLogger = {
   info() {},
@@ -60,9 +62,22 @@ function fakeGraphql(): { client: GraphQLExecutor; calls: Array<{ variables: unk
   return { client, calls };
 }
 
-async function startRealHttpHarness(
-  options: { sessions?: boolean; allowedHosts?: string[]; bearerToken?: string } = {},
-) {
+function mcpUrlOf(nodeServer: HttpServer | undefined): URL {
+  const address = nodeServer?.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Expected TCP server address");
+  }
+  return new URL(`http://127.0.0.1:${address.port}/mcp`);
+}
+
+type HarnessOptions = {
+  sessions?: boolean;
+  allowedHosts?: string[];
+  bearerToken?: string;
+  now?: () => number;
+};
+
+async function startRealHttpHarness(options: HarnessOptions = {}) {
   const { feed, subs } = fakeFeed();
   const { client, calls } = fakeGraphql();
   const liveStore = new LiveSnapshotStore(() => 1_000);
@@ -100,6 +115,7 @@ async function startRealHttpHarness(
       host: "127.0.0.1",
       allowedHosts: options.allowedHosts,
       bearerToken: options.bearerToken,
+      authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
       sessionStore,
       liveHub,
       logger: noopLogger,
@@ -109,13 +125,8 @@ async function startRealHttpHarness(
       return nodeServer;
     },
   );
-  const address = nodeServer?.address();
-  if (!address || typeof address === "string") {
-    throw new Error("Expected TCP server address");
-  }
-  const port = address.port;
   return {
-    baseUrl: new URL(`http://127.0.0.1:${port}/mcp`),
+    baseUrl: mcpUrlOf(nodeServer),
     subs,
     calls,
     liveStore,
@@ -139,6 +150,33 @@ function modernMeta(capabilities: Record<string, unknown> = {}) {
     "io.modelcontextprotocol/clientCapabilities": capabilities,
     "io.modelcontextprotocol/clientInfo": { name: "wire-client", version: "1.0.0" },
   };
+}
+
+const SSE_DATA_PREFIX = "data: ";
+
+async function readJsonRpcMessage(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  if (!response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    return JSON.parse(text) as Record<string, unknown>;
+  }
+  const dataLines = text.split("\n").filter((line) => line.startsWith(SSE_DATA_PREFIX));
+  return JSON.parse(dataLines.at(-1)?.slice(SSE_DATA_PREFIX.length) ?? "null") as Record<
+    string,
+    unknown
+  >;
+}
+
+function postDiscover(baseUrl: URL, extraHeaders: Record<string, string>): Promise<Response> {
+  return fetch(baseUrl, {
+    method: "POST",
+    headers: modernHeaders({ "mcp-method": "server/discover", ...extraHeaders }),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: { _meta: modernMeta() },
+    }),
+  });
 }
 
 describe("HTTP 2026-07-28 protocol integration", () => {
@@ -197,19 +235,10 @@ describe("HTTP 2026-07-28 protocol integration", () => {
 
       const authHeader = { authorization: "Bearer top-secret-token" };
       // Valid discover -> no mcp-session-id + _meta.serverInfo present
-      const discoverRes = await fetch(server.baseUrl, {
-        method: "POST",
-        headers: modernHeaders({ ...authHeader, "mcp-method": "server/discover" }),
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "server/discover",
-          params: { _meta: modernMeta() },
-        }),
-      });
+      const discoverRes = await postDiscover(server.baseUrl, authHeader);
       expect(discoverRes.status).toBe(200);
       expect(discoverRes.headers.get("mcp-session-id")).toBeNull();
-      const discoverJson = (await discoverRes.json()) as {
+      const discoverJson = (await readJsonRpcMessage(discoverRes)) as {
         result: { _meta?: Record<string, unknown> };
       };
       expect(discoverJson.result._meta?.["io.modelcontextprotocol/serverInfo"]).toBeDefined();
@@ -266,6 +295,151 @@ describe("HTTP 2026-07-28 protocol integration", () => {
         body: "x".repeat(1_050_000),
       });
       expect(huge.status).toBe(413);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers a 2026-07-28 server/discover as an SSE stream", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      const discover = await postDiscover(server.baseUrl, {});
+
+      expect(discover.status).toBe(200);
+      expect(discover.headers.get("content-type")).toBe("text/event-stream");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("throttles repeated wrong tokens on the wire while missing credentials get 401 and the valid token works", async () => {
+    const server = await startRealHttpHarness({ bearerToken: "top-secret-token", now: () => 0 });
+    try {
+      const wrongToken = { authorization: "Bearer wrong-token" };
+      const wrongStatuses: number[] = [];
+
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        wrongStatuses.push((await postDiscover(server.baseUrl, wrongToken)).status);
+      }
+      const throttled = await postDiscover(server.baseUrl, wrongToken);
+      const missing = await postDiscover(server.baseUrl, {});
+      const valid = await postDiscover(server.baseUrl, {
+        authorization: "Bearer top-secret-token",
+      });
+
+      expect(wrongStatuses).toEqual(Array(10).fill(401));
+      expect(throttled.status).toBe(429);
+      expect(throttled.headers.get("retry-after")).toBe("60");
+      expect(((await throttled.json()) as { error: { code: number } }).error.code).toBe(-32000);
+      expect(missing.status).toBe(401);
+      expect(missing.headers.get("www-authenticate")).toBe("Bearer");
+      expect(valid.status).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers GET and HEAD /healthz on the wire without the Host allow-list, bearer auth, or upstream calls", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const blockedMcp = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ "mcp-method": "server/discover" }),
+        body: "{}",
+      });
+      const get = await fetch(healthUrl);
+      const head = await fetch(healthUrl, { method: "HEAD" });
+
+      expect(blockedMcp.status).toBe(403);
+      expect(get.status).toBe(200);
+      expect(get.headers.get("content-type")).toBe("application/json");
+      expect(get.headers.get("cache-control")).toBe("no-store");
+      expect(await get.json()).toEqual({ status: "ok" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("cache-control")).toBe("no-store");
+      expect(await head.text()).toBe("");
+      expect(server.calls).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers other methods on /healthz on the wire with 405 and Allow: GET, HEAD", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const post = await fetch(healthUrl, { method: "POST" });
+
+      expect(post.status).toBe(405);
+      expect(post.headers.get("allow")).toBe("GET, HEAD");
+      expect(await post.text()).toBe("");
+      expect(server.calls).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers /healthz on the wire in unauthenticated mode", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      const healthUrl = new URL("/healthz", server.baseUrl);
+
+      const get = await fetch(healthUrl);
+
+      expect(get.status).toBe(200);
+      expect(await get.json()).toEqual({ status: "ok" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers unserved /mcp methods on the wire with 405 and Allow: POST before Host and auth checks", async () => {
+    const server = await startRealHttpHarness({
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const get = await fetch(server.baseUrl);
+      const blockedPost = await fetch(server.baseUrl, {
+        method: "POST",
+        headers: modernHeaders({ "mcp-method": "server/discover" }),
+        body: "{}",
+      });
+      const otherPath = await fetch(new URL("/other", server.baseUrl));
+
+      expect(get.status).toBe(405);
+      expect(get.headers.get("allow")).toBe("POST");
+      expect(((await get.json()) as { error: { code: number } }).error.code).toBe(-32000);
+      expect(blockedPost.status).toBe(403);
+      expect(otherPath.status).toBe(404);
+      expect(await otherPath.json()).toEqual({ error: "Not found. POST JSON-RPC to /mcp." });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers unserved /mcp methods on the wire with 405 and Allow: POST, GET, DELETE when sessions are on", async () => {
+    const server = await startRealHttpHarness({
+      sessions: true,
+      allowedHosts: ["unraid.example"],
+      bearerToken: "top-secret-token",
+    });
+    try {
+      const put = await fetch(server.baseUrl, { method: "PUT", body: "{}" });
+      const blockedGet = await fetch(server.baseUrl);
+
+      expect(put.status).toBe(405);
+      expect(put.headers.get("allow")).toBe("POST, GET, DELETE");
+      expect(blockedGet.status).toBe(403);
     } finally {
       await server.close();
     }
@@ -337,7 +511,7 @@ describe("HTTP 2026-07-28 protocol integration", () => {
             params: { _meta: modernMeta({ elicitation: { form: {} } }), ...bodyParams },
           }),
         });
-        return { status: resp.status, body: (await resp.json()) as Record<string, unknown> };
+        return { status: resp.status, body: await readJsonRpcMessage(resp) };
       };
 
       const round1 = await callRound(10, {
@@ -484,6 +658,110 @@ describe("HTTP 2026-07-28 protocol integration", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+});
+
+const CLIENT_KEEP_ALIVE_MS = 5;
+const MODERN_PROTOCOL_VERSION = "2026-07-28";
+const KEEP_ALIVE_FRAME = ": keepalive";
+
+type ResponseWrite = (chunk: string | Uint8Array, ...rest: unknown[]) => boolean;
+
+function keepAliveWatch() {
+  let onNextKeepAlive: () => void = () => {};
+  const tap = (response: ServerResponse) => {
+    const write = response.write.bind(response) as ResponseWrite;
+    const tappedWrite: ResponseWrite = (chunk, ...rest) => {
+      if (Buffer.from(chunk).toString("utf8").includes(KEEP_ALIVE_FRAME)) {
+        onNextKeepAlive();
+      }
+      return write(chunk, ...rest);
+    };
+    response.write = tappedWrite as ServerResponse["write"];
+  };
+  const nextKeepAlive = () =>
+    new Promise<void>((resolve) => {
+      onNextKeepAlive = resolve;
+    });
+  return { tap, nextKeepAlive };
+}
+
+async function startSlowToolHarness() {
+  const slow = createSlowToolServer();
+  const watch = keepAliveWatch();
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(
+    {
+      buildServer: slow.build,
+      port: 0,
+      host: "127.0.0.1",
+      keepAliveMs: CLIENT_KEEP_ALIVE_MS,
+      authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
+      logger: noopLogger,
+    },
+    (listener) => {
+      nodeServer = createServer((request, response) => {
+        watch.tap(response);
+        listener(request, response);
+      });
+      return nodeServer;
+    },
+  );
+  return {
+    baseUrl: mcpUrlOf(nodeServer),
+    slow,
+    nextKeepAlive: watch.nextKeepAlive,
+    close: handle.close,
+  };
+}
+
+type SlowToolHarness = Awaited<ReturnType<typeof startSlowToolHarness>>;
+
+async function callSlowToolAcrossKeepAlive(harness: SlowToolHarness, client: Client) {
+  const pending = client.callTool({ name: SLOW_TOOL_NAME, arguments: {} });
+  await harness.slow.started.promise;
+  await harness.nextKeepAlive();
+  harness.slow.release.resolve();
+  return pending;
+}
+
+describe("HTTP slow tool calls", () => {
+  it("delivers a slow tool result to a 2026-07-28 client after keep-alive comments", async () => {
+    const harness = await startSlowToolHarness();
+    const client = new Client(
+      { name: "modern-client", version: "1.0.0" },
+      { versionNegotiation: { mode: "auto" } },
+    );
+    const transport = new StreamableHTTPClientTransport(harness.baseUrl);
+    try {
+      await client.connect(transport);
+
+      const result = await callSlowToolAcrossKeepAlive(harness, client);
+
+      expect(transport.protocolVersion).toBe(MODERN_PROTOCOL_VERSION);
+      expect(result.content).toEqual([{ type: "text", text: SLOW_TOOL_OUTPUT }]);
+    } finally {
+      await client.close();
+      await harness.close();
+    }
+  });
+
+  it("delivers a slow tool result to a 2025-era client on the stateless endpoint after keep-alive comments", async () => {
+    const harness = await startSlowToolHarness();
+    const client = new Client({ name: "legacy-client", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(harness.baseUrl);
+    try {
+      await client.connect(transport);
+
+      const result = await callSlowToolAcrossKeepAlive(harness, client);
+
+      expect(transport.protocolVersion).toMatch(/^2025-/);
+      expect(transport.sessionId).toBeUndefined();
+      expect(result.content).toEqual([{ type: "text", text: SLOW_TOOL_OUTPUT }]);
+    } finally {
+      await client.close();
+      await harness.close();
     }
   });
 });
