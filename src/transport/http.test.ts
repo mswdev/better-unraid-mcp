@@ -1203,3 +1203,231 @@ describe("startHttp failed-authentication sweeper", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+const TEST_KEEP_ALIVE_MS = 1_000;
+const DEFAULT_KEEP_ALIVE_MS = 25_000;
+const SDK_SESSION_KEEP_ALIVE_MS = 15_000;
+const SLOW_TOOL_NAME = "slow_tool";
+const SLOW_TOOL_OUTPUT = "slow tool finished";
+
+const modernSlowToolCall = {
+  jsonrpc: "2.0",
+  id: 7,
+  method: "tools/call",
+  params: {
+    name: SLOW_TOOL_NAME,
+    arguments: {},
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "1.0.0" },
+    },
+  },
+};
+
+const legacySlowToolCall = {
+  jsonrpc: "2.0",
+  id: 7,
+  method: "tools/call",
+  params: { name: SLOW_TOOL_NAME, arguments: {} },
+};
+
+function deferred() {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function slowToolServer() {
+  const started = deferred();
+  const release = deferred();
+  const build = () => {
+    const server = new McpServer({ name: "slow-server", version: "1.0.0" });
+    server.registerTool(SLOW_TOOL_NAME, { description: "Waits for the test." }, async () => {
+      started.resolve();
+      await release.promise;
+      return { content: [{ type: "text" as const, text: SLOW_TOOL_OUTPUT }] };
+    });
+    return server;
+  };
+  return { build, started, release };
+}
+
+type SlowToolServer = ReturnType<typeof slowToolServer>;
+type MemoryExchange = ReturnType<typeof memoryExchange>;
+
+function flushSocketWrites(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function advanceKeepAliveClock(milliseconds: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(milliseconds);
+  await flushSocketWrites();
+}
+
+function modernSlowToolExchange(): MemoryExchange {
+  const exchange = memoryExchange("POST", { body: modernSlowToolCall });
+  Object.assign(exchange.request.headers, {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": SLOW_TOOL_NAME,
+  });
+  return exchange;
+}
+
+async function observeSlowToolCall(input: {
+  exchange: MemoryExchange;
+  slow: SlowToolServer;
+  routeOptions: HttpTransportOptions;
+}) {
+  const routed = routeRequest(input.exchange.request, input.exchange.response, input.routeOptions);
+  await input.slow.started.promise;
+  await flushSocketWrites();
+  const beforeKeepAlive = input.exchange.raw();
+  await advanceKeepAliveClock(TEST_KEEP_ALIVE_MS);
+  const whileRunning = input.exchange.raw();
+  const timersWhileRunning = vi.getTimerCount();
+  input.slow.release.resolve();
+  await routed;
+  await input.exchange.finished;
+  return {
+    beforeKeepAlive,
+    whileRunning,
+    timersWhileRunning,
+    complete: input.exchange.raw(),
+    timersAfterEnd: vi.getTimerCount(),
+  };
+}
+
+async function openSlowToolSession(sessionOptions: HttpTransportOptions): Promise<string> {
+  const opened = memoryExchange("POST", { body: initializeRequest });
+  await routeRequest(opened.request, opened.response, sessionOptions);
+  await opened.finished;
+  return /mcp-session-id: (\S+)/i.exec(opened.raw())?.[1] ?? "";
+}
+
+describe("routeRequest slow tool calls", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("streams a slow 2026-07-28 tools/call as SSE and writes nothing before the first keep-alive", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const exchange = modernSlowToolExchange();
+
+    const observed = await observeSlowToolCall({
+      exchange,
+      slow,
+      routeOptions: { ...options, buildServer: slow.build, keepAliveMs: TEST_KEEP_ALIVE_MS },
+    });
+
+    expect(observed.beforeKeepAlive).toBe("");
+    expect(observed.whileRunning).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(observed.whileRunning).toMatch(/content-type: text\/event-stream/i);
+    expect(observed.whileRunning).toContain(": keepalive\n\n");
+    expect(observed.whileRunning).not.toContain(SLOW_TOOL_OUTPUT);
+    expect(observed.complete).toContain("event: message");
+    expect(observed.complete).toContain(SLOW_TOOL_OUTPUT);
+    expect(observed.timersWhileRunning).toBe(1);
+    expect(observed.timersAfterEnd).toBe(0);
+  });
+
+  it("stops the keep-alive of a slow 2026-07-28 tools/call when the client disconnects", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const exchange = modernSlowToolExchange();
+
+    const routed = routeRequest(exchange.request, exchange.response, {
+      ...options,
+      buildServer: slow.build,
+      keepAliveMs: TEST_KEEP_ALIVE_MS,
+    });
+    await slow.started.promise;
+    await advanceKeepAliveClock(TEST_KEEP_ALIVE_MS);
+    const timersBeforeDisconnect = vi.getTimerCount();
+    exchange.request.socket.destroy();
+    await routed;
+    const timersAfterDisconnect = vi.getTimerCount();
+    slow.release.resolve();
+    await flushSocketWrites();
+
+    expect(timersBeforeDisconnect).toBe(1);
+    expect(timersAfterDisconnect).toBe(0);
+    expect(exchange.raw()).not.toContain(SLOW_TOOL_OUTPUT);
+  });
+
+  it("sends the first keep-alive of a slow 2026-07-28 tools/call at 25 seconds by default", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const exchange = modernSlowToolExchange();
+
+    const routed = routeRequest(exchange.request, exchange.response, {
+      ...options,
+      buildServer: slow.build,
+    });
+    await slow.started.promise;
+    await advanceKeepAliveClock(DEFAULT_KEEP_ALIVE_MS - 1);
+    const justBefore = exchange.raw();
+    await advanceKeepAliveClock(1);
+    const atInterval = exchange.raw();
+    slow.release.resolve();
+    await routed;
+
+    expect(justBefore).toBe("");
+    expect(atInterval).toContain(": keepalive\n\n");
+  });
+
+  it("streams a slow 2025-era stateless tools/call as SSE with the same keep-alive", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const exchange = memoryExchange("POST", { body: legacySlowToolCall });
+
+    const observed = await observeSlowToolCall({
+      exchange,
+      slow,
+      routeOptions: { ...options, buildServer: slow.build, keepAliveMs: TEST_KEEP_ALIVE_MS },
+    });
+
+    expect(observed.beforeKeepAlive).toBe("");
+    expect(observed.whileRunning).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(observed.whileRunning).toMatch(/content-type: text\/event-stream/i);
+    expect(observed.whileRunning).toContain(": keepalive\n\n");
+    expect(observed.whileRunning).not.toContain(SLOW_TOOL_OUTPUT);
+    expect(observed.complete).toContain("event: message");
+    expect(observed.complete).toContain(SLOW_TOOL_OUTPUT);
+    expect(observed.timersWhileRunning).toBe(1);
+    expect(observed.timersAfterEnd).toBe(0);
+  });
+
+  it("flushes a slow session tools/call's SSE headers at once and keeps it alive every 15 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const sessionStore = new SessionStore({ buildServer: slow.build, logger: noopLogger });
+    const sessionOptions = { ...options, sessionStore };
+    const sessionId = await openSlowToolSession(sessionOptions);
+    const call = memoryExchange("POST", { body: legacySlowToolCall, sessionId });
+
+    const routed = routeRequest(call.request, call.response, sessionOptions);
+    await slow.started.promise;
+    await flushSocketWrites();
+    const beforeKeepAlive = call.raw();
+    await advanceKeepAliveClock(SDK_SESSION_KEEP_ALIVE_MS - 1);
+    const justBefore = call.raw();
+    await advanceKeepAliveClock(1);
+    const atInterval = call.raw();
+    slow.release.resolve();
+    await routed;
+    await call.finished;
+    await sessionStore.closeAll();
+
+    expect(beforeKeepAlive).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(beforeKeepAlive).toMatch(/content-type: text\/event-stream/i);
+    expect(justBefore).not.toContain(": keepalive");
+    expect(atInterval).toContain(": keepalive\n\n");
+    expect(atInterval).not.toContain(SLOW_TOOL_OUTPUT);
+    expect(call.raw()).toContain(SLOW_TOOL_OUTPUT);
+  });
+});

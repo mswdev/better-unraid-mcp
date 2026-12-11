@@ -44,6 +44,7 @@ const JSON_RPC_FORBIDDEN = -32000;
 const JSON_RPC_METHOD_NOT_ALLOWED = -32000;
 const JSON_RPC_TOO_MANY_REQUESTS = -32000;
 const MAX_BODY_BYTES = 1_000_000;
+const SSE_KEEP_ALIVE_MS = 25_000;
 const STATELESS_MCP_METHODS: readonly string[] = ["POST"];
 const SESSION_MCP_METHODS: readonly string[] = ["POST", "GET", "DELETE"];
 
@@ -59,6 +60,7 @@ export interface HttpTransportOptions {
   sessionStore?: SessionStore;
   liveHub?: LiveResourceHub;
   eventBus?: ServerEventBus;
+  keepAliveMs?: number;
   logger: Logger;
 }
 
@@ -223,6 +225,8 @@ function createDispatcher(options: HttpTransportOptions): HttpDispatcher {
     : undefined;
   const rawHandler = createMcpHandler((ctx) => options.buildServer(ctx), {
     legacy: options.sessionStore ? "reject" : "stateless",
+    responseMode: "sse",
+    keepAliveMs: options.keepAliveMs ?? SSE_KEEP_ALIVE_MS,
     bus: eventBus,
     maxRequestBodySize: MAX_BODY_BYTES,
     onerror: onError,

@@ -1,5 +1,6 @@
-import { createServer, type Server as HttpServer } from "node:http";
+import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { describe, expect, it } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
@@ -61,6 +62,14 @@ function fakeGraphql(): { client: GraphQLExecutor; calls: Array<{ variables: unk
   return { client, calls };
 }
 
+function mcpUrlOf(nodeServer: HttpServer | undefined): URL {
+  const address = nodeServer?.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Expected TCP server address");
+  }
+  return new URL(`http://127.0.0.1:${address.port}/mcp`);
+}
+
 async function startRealHttpHarness(
   options: {
     sessions?: boolean;
@@ -116,13 +125,8 @@ async function startRealHttpHarness(
       return nodeServer;
     },
   );
-  const address = nodeServer?.address();
-  if (!address || typeof address === "string") {
-    throw new Error("Expected TCP server address");
-  }
-  const port = address.port;
   return {
-    baseUrl: new URL(`http://127.0.0.1:${port}/mcp`),
+    baseUrl: mcpUrlOf(nodeServer),
     subs,
     calls,
     liveStore,
@@ -146,6 +150,20 @@ function modernMeta(capabilities: Record<string, unknown> = {}) {
     "io.modelcontextprotocol/clientCapabilities": capabilities,
     "io.modelcontextprotocol/clientInfo": { name: "wire-client", version: "1.0.0" },
   };
+}
+
+const SSE_DATA_PREFIX = "data: ";
+
+async function readJsonRpcMessage(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  if (!response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    return JSON.parse(text) as Record<string, unknown>;
+  }
+  const dataLines = text.split("\n").filter((line) => line.startsWith(SSE_DATA_PREFIX));
+  return JSON.parse(dataLines.at(-1)?.slice(SSE_DATA_PREFIX.length) ?? "null") as Record<
+    string,
+    unknown
+  >;
 }
 
 function postDiscover(baseUrl: URL, extraHeaders: Record<string, string>): Promise<Response> {
@@ -229,7 +247,8 @@ describe("HTTP 2026-07-28 protocol integration", () => {
       });
       expect(discoverRes.status).toBe(200);
       expect(discoverRes.headers.get("mcp-session-id")).toBeNull();
-      const discoverJson = (await discoverRes.json()) as {
+      expect(discoverRes.headers.get("content-type")).toBe("text/event-stream");
+      const discoverJson = (await readJsonRpcMessage(discoverRes)) as {
         result: { _meta?: Record<string, unknown> };
       };
       expect(discoverJson.result._meta?.["io.modelcontextprotocol/serverInfo"]).toBeDefined();
@@ -490,7 +509,7 @@ describe("HTTP 2026-07-28 protocol integration", () => {
             params: { _meta: modernMeta({ elicitation: { form: {} } }), ...bodyParams },
           }),
         });
-        return { status: resp.status, body: (await resp.json()) as Record<string, unknown> };
+        return { status: resp.status, body: await readJsonRpcMessage(resp) };
       };
 
       const round1 = await callRound(10, {
@@ -637,6 +656,135 @@ describe("HTTP 2026-07-28 protocol integration", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+});
+
+const CLIENT_KEEP_ALIVE_MS = 5;
+const MODERN_PROTOCOL_VERSION = "2026-07-28";
+const SLOW_TOOL_NAME = "slow_tool";
+const SLOW_TOOL_OUTPUT = "slow tool finished";
+const KEEP_ALIVE_FRAME = ": keepalive";
+
+function deferred() {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function slowToolServer() {
+  const started = deferred();
+  const release = deferred();
+  const build = () => {
+    const server = new McpServer({ name: "slow-server", version: "1.0.0" });
+    server.registerTool(SLOW_TOOL_NAME, { description: "Waits for the test." }, async () => {
+      started.resolve();
+      await release.promise;
+      return { content: [{ type: "text" as const, text: SLOW_TOOL_OUTPUT }] };
+    });
+    return server;
+  };
+  return { build, started, release };
+}
+
+type ResponseWrite = (chunk: string | Uint8Array, ...rest: unknown[]) => boolean;
+
+function keepAliveWatch() {
+  let onNextKeepAlive: () => void = () => {};
+  const tap = (response: ServerResponse) => {
+    const write = response.write.bind(response) as ResponseWrite;
+    const tappedWrite: ResponseWrite = (chunk, ...rest) => {
+      if (Buffer.from(chunk).toString("utf8").includes(KEEP_ALIVE_FRAME)) {
+        onNextKeepAlive();
+      }
+      return write(chunk, ...rest);
+    };
+    response.write = tappedWrite as ServerResponse["write"];
+  };
+  const nextKeepAlive = () =>
+    new Promise<void>((resolve) => {
+      onNextKeepAlive = resolve;
+    });
+  return { tap, nextKeepAlive };
+}
+
+async function startSlowToolHarness() {
+  const slow = slowToolServer();
+  const watch = keepAliveWatch();
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(
+    {
+      buildServer: slow.build,
+      port: 0,
+      host: "127.0.0.1",
+      keepAliveMs: CLIENT_KEEP_ALIVE_MS,
+      authFailures: new AuthFailureTracker({ logger: noopLogger, now: Date.now }),
+      logger: noopLogger,
+    },
+    (listener) => {
+      nodeServer = createServer((request, response) => {
+        watch.tap(response);
+        listener(request, response);
+      });
+      return nodeServer;
+    },
+  );
+  return {
+    baseUrl: mcpUrlOf(nodeServer),
+    slow,
+    nextKeepAlive: watch.nextKeepAlive,
+    close: handle.close,
+  };
+}
+
+type SlowToolHarness = Awaited<ReturnType<typeof startSlowToolHarness>>;
+
+async function callSlowToolAcrossKeepAlive(harness: SlowToolHarness, client: Client) {
+  const pending = client.callTool({ name: SLOW_TOOL_NAME, arguments: {} });
+  await harness.slow.started.promise;
+  await harness.nextKeepAlive();
+  harness.slow.release.resolve();
+  return pending;
+}
+
+describe("HTTP slow tool calls", () => {
+  it("delivers a slow tool result to a 2026-07-28 client after keep-alive comments", async () => {
+    const harness = await startSlowToolHarness();
+    const client = new Client(
+      { name: "modern-client", version: "1.0.0" },
+      { versionNegotiation: { mode: "auto" } },
+    );
+    const transport = new StreamableHTTPClientTransport(harness.baseUrl);
+    try {
+      await client.connect(transport);
+
+      const result = await callSlowToolAcrossKeepAlive(harness, client);
+
+      expect(transport.protocolVersion).toBe(MODERN_PROTOCOL_VERSION);
+      expect(result.content).toEqual([{ type: "text", text: SLOW_TOOL_OUTPUT }]);
+    } finally {
+      await client.close();
+      await harness.close();
+    }
+  });
+
+  it("delivers a slow tool result to a 2025-era client on the stateless endpoint after keep-alive comments", async () => {
+    const harness = await startSlowToolHarness();
+    const client = new Client({ name: "legacy-client", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(harness.baseUrl);
+    try {
+      await client.connect(transport);
+
+      const result = await callSlowToolAcrossKeepAlive(harness, client);
+
+      expect(transport.protocolVersion).toMatch(/^2025-/);
+      expect(transport.sessionId).toBeUndefined();
+      expect(result.content).toEqual([{ type: "text", text: SLOW_TOOL_OUTPUT }]);
+    } finally {
+      await client.close();
+      await harness.close();
     }
   });
 });
