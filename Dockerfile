@@ -22,7 +22,6 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/schema ./schema
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/better-unraid-mcp-entrypoint
 RUN mkdir -m 0755 /data && mkdir /data/server && chown node:node /data/server
-VOLUME /data
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=5s --retries=3 \
   CMD [ "${MCP_TRANSPORT:-stdio}" = "stdio" ] || wget -q -O /dev/null "http://127.0.0.1:${MCP_HTTP_PORT:-3000}/healthz" || exit 1
