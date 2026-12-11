@@ -1,16 +1,8 @@
 #!/bin/sh
-# Container entrypoint, installed as /usr/local/bin/better-unraid-mcp-entrypoint.
-# As root (the default) it makes /data, the volume root, owned and writable only
-# by root, gives MCP_DATA_DIR to the node user, then runs the command as
-# node:node. Under docker run --user it runs the command unchanged.
-# It never writes to stdout: in stdio mode stdout carries the MCP protocol.
 set -eu
 
 VOLUME_ROOT=/data
 
-# With Unraid's Tailscale option, root keeps Tailscale's state in /data/.tailscale_state,
-# and anyone who can write to /data can rename or replace it. Only /data itself is
-# changed, never its contents, and only when its owner or mode is wrong.
 secure_volume_root() {
   [ -d "$VOLUME_ROOT" ] || return 0
   if [ "$(stat -c '%u:%g' "$VOLUME_ROOT")" != "0:0" ]; then
@@ -34,8 +26,6 @@ without_trailing_slashes() {
   printf '%s' "$path"
 }
 
-# A link, '.' or '..' in MCP_DATA_DIR, such as a link someone left at /data/server, would
-# make root give node whatever the path leads to, so only a plain path is accepted.
 give_data_dir_to_node() {
   mkdir -p "$MCP_DATA_DIR"
   data_dir=$(realpath "$MCP_DATA_DIR")
@@ -45,7 +35,6 @@ give_data_dir_to_node() {
   if [ "$(stat -c '%d:%i' "$data_dir")" = "$(stat -c '%d:%i' "$VOLUME_ROOT")" ]; then
     refuse_data_dir "not $VOLUME_ROOT itself"
   fi
-  # Only this directory, never its contents or its parent: /data itself stays root-owned.
   if [ "$(stat -c '%u:%g' "$data_dir")" != "$(id -u node):$(id -g node)" ]; then
     chown -h node:node "$data_dir"
   fi
