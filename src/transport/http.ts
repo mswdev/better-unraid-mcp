@@ -120,12 +120,6 @@ export async function readJsonBody(request: IncomingMessage, maxBytes: number): 
   return raw.length > 0 ? JSON.parse(raw) : undefined;
 }
 
-/**
- * Returns the request's path without query string or trailing slash.
- *
- * @param request - The incoming HTTP request.
- * @returns The normalized pathname (e.g. `/mcp`).
- */
 export function requestPath(request: IncomingMessage): string {
   const parsed = URL.parse(request.url ?? "/", "http://localhost");
   if (!parsed) {
