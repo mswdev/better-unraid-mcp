@@ -145,6 +145,12 @@ describe("Community Applications template fields", () => {
 
     expect(uncheckedTypes).toEqual([]);
   });
+
+  it("defines each variable once", () => {
+    const repeatedTargets = targets.filter((target, index) => targets.indexOf(target) !== index);
+
+    expect(repeatedTargets).toEqual([]);
+  });
 });
 
 describe("Community Applications template variables", () => {
