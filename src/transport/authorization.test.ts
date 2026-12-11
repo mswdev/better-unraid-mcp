@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import { authorizeRequest } from "./authorization.js";
 
-const EXPECTED_TOKEN = "expected-token";
+const EXPECTED_TOKEN = "Mixed-Case-Token-0123456789abcdefXYZ";
 
 function requestWithHeaders(headers: Record<string, string>): IncomingMessage {
   return { headers } as unknown as IncomingMessage;
@@ -18,12 +18,23 @@ describe("authorizeRequest", () => {
   });
 
   it("authorizes the configured bearer token", () => {
-    const request = requestWithHeaders({ authorization: "Bearer expected-token" });
+    const request = requestWithHeaders({ authorization: `Bearer ${EXPECTED_TOKEN}` });
 
     const result = authorizeRequest(request, EXPECTED_TOKEN);
 
     expect(result).toEqual({ kind: "authorized" });
   });
+
+  it.each([`bearer ${EXPECTED_TOKEN}`, `BEARER ${EXPECTED_TOKEN}`])(
+    "authorizes the configured token whatever the letter case of the scheme: %j",
+    (authorization) => {
+      const request = requestWithHeaders({ authorization });
+
+      const result = authorizeRequest(request, EXPECTED_TOKEN);
+
+      expect(result).toEqual({ kind: "authorized" });
+    },
+  );
 
   it("reports a missing credential when there is no Authorization header", () => {
     const request = requestWithHeaders({});
@@ -41,14 +52,19 @@ describe("authorizeRequest", () => {
     expect(result).toEqual({ kind: "missing" });
   });
 
-  it.each(["Bearer wrong-token", "Basic expected-token", "Bearer", "", "expected-token"])(
-    "reports an invalid credential for the Authorization header %j",
-    (authorization) => {
-      const request = requestWithHeaders({ authorization });
+  it.each([
+    "Bearer wrong-token",
+    `Basic ${EXPECTED_TOKEN}`,
+    "Bearer",
+    "",
+    EXPECTED_TOKEN,
+    `Bearer ${EXPECTED_TOKEN.toLowerCase()}`,
+    `Bearer ${EXPECTED_TOKEN.toUpperCase()}`,
+  ])("reports an invalid credential for the Authorization header %j", (authorization) => {
+    const request = requestWithHeaders({ authorization });
 
-      const result = authorizeRequest(request, EXPECTED_TOKEN);
+    const result = authorizeRequest(request, EXPECTED_TOKEN);
 
-      expect(result).toEqual({ kind: "invalid" });
-    },
-  );
+    expect(result).toEqual({ kind: "invalid" });
+  });
 });

@@ -218,6 +218,8 @@ function fakeAuthedRequest(headers: Record<string, string>, body = "{}"): Incomi
   return request;
 }
 
+const MIXED_CASE_TOKEN = "Mixed-Case-Token-0123456789abcdefXYZ";
+
 describe("routeRequest bearer auth", () => {
   const authedOptions = (): HttpTransportOptions => ({
     ...options,
@@ -241,6 +243,19 @@ describe("routeRequest bearer auth", () => {
       fakeAuthedRequest({ authorization: "Bearer wrong-token" }),
       response,
       authedOptions(),
+    );
+
+    expect(calls.status).toBe(401);
+  });
+
+  it("rejects a token that differs from the configured token only in letter case", async () => {
+    const { response, calls } = fakeResponse();
+    const routeOptions = { ...authedOptions(), bearerToken: MIXED_CASE_TOKEN };
+
+    await routeRequest(
+      fakeAuthedRequest({ authorization: `Bearer ${MIXED_CASE_TOKEN.toLowerCase()}` }),
+      response,
+      routeOptions,
     );
 
     expect(calls.status).toBe(401);
