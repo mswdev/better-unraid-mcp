@@ -1,14 +1,8 @@
 import type { Logger } from "pino";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  GracefulShutdown,
-  SHUTDOWN_SIGNALS,
-  SHUTDOWN_TIMEOUT_MS,
-  type ShutdownSignal,
-  type ShutdownStep,
-  type StartTimer,
-  startNodeTimer,
-} from "./graceful-shutdown.js";
+import { describe, expect, it, vi } from "vitest";
+import { GracefulShutdown } from "./GracefulShutdown.js";
+import { SHUTDOWN_SIGNALS, SHUTDOWN_TIMEOUT_MS } from "./shutdown-limits.js";
+import type { ShutdownSignal, ShutdownStep, StartTimer } from "./shutdown-types.js";
 
 const FIVE_SECONDS_MS = 5_000;
 
@@ -230,36 +224,5 @@ describe("GracefulShutdown", () => {
 
     expect(shutdown.signals.listenerCount()).toBe(0);
     expect(shutdown.timers.timers.map((timer) => timer.isCancelled)).toEqual([true]);
-  });
-});
-
-describe("startNodeTimer", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("calls back once the delay has passed", () => {
-    vi.useFakeTimers();
-    const callback = vi.fn();
-    startNodeTimer(callback, SHUTDOWN_TIMEOUT_MS);
-
-    vi.advanceTimersByTime(SHUTDOWN_TIMEOUT_MS - 1);
-    const callsBeforeDelay = callback.mock.calls.length;
-    vi.advanceTimersByTime(1);
-
-    expect(callsBeforeDelay).toBe(0);
-    expect(callback).toHaveBeenCalledTimes(1);
-  });
-
-  it("never calls back once cancelled", () => {
-    vi.useFakeTimers();
-    const callback = vi.fn();
-    const cancel = startNodeTimer(callback, SHUTDOWN_TIMEOUT_MS);
-
-    cancel();
-    vi.advanceTimersByTime(SHUTDOWN_TIMEOUT_MS);
-
-    expect(callback).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
   });
 });

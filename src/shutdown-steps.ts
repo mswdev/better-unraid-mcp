@@ -1,4 +1,4 @@
-import type { ShutdownStep } from "./graceful-shutdown.js";
+import type { ShutdownStep } from "./shutdown-types.js";
 
 export interface ShutdownResources {
   transport: { close(): Promise<void> };

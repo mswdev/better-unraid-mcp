@@ -1,7 +1,7 @@
 import type { Logger } from "pino";
 import { isDoctorInvocation, runDoctorCli } from "./cli/doctor.js";
 import { type Env, loadEnv } from "./config/env.js";
-import { GracefulShutdown, startNodeTimer } from "./graceful-shutdown.js";
+import { GracefulShutdown } from "./GracefulShutdown.js";
 import { UnraidClient } from "./graphql/client.js";
 import { LiveSnapshotStore } from "./graphql/live-store.js";
 import { MetricsHistoryRecorder } from "./graphql/metrics-history.js";
@@ -13,6 +13,7 @@ import { loadSchemaVersion } from "./resources/schema-sdl.js";
 import { buildServer } from "./server.js";
 import { SshShellExecutor } from "./shell/executor.js";
 import { buildShutdownSteps } from "./shutdown-steps.js";
+import { startNodeTimer } from "./start-node-timer.js";
 import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js";
 import { registerSecretValues } from "./tools/_shared/redact.js";
 import type { RegistryOptions } from "./tools/registry.js";

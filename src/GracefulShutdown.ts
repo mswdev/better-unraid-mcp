@@ -1,37 +1,8 @@
-import type { Logger } from "pino";
-
-export const SHUTDOWN_TIMEOUT_MS = 5_000;
-export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
+import { SHUTDOWN_SIGNALS, SHUTDOWN_TIMEOUT_MS } from "./shutdown-limits.js";
+import type { GracefulShutdownOptions, ShutdownSignal, ShutdownStep } from "./shutdown-types.js";
 
 const EXIT_CODE_SUCCESS = 0;
 const EXIT_CODE_FAILURE = 1;
-
-export type ShutdownSignal = (typeof SHUTDOWN_SIGNALS)[number];
-
-export interface SignalSource {
-  on(signal: ShutdownSignal, listener: () => void): unknown;
-  off(signal: ShutdownSignal, listener: () => void): unknown;
-}
-
-export type StartTimer = (callback: () => void, delayMs: number) => () => void;
-
-export interface ShutdownStep {
-  name: string;
-  close(): void | Promise<void>;
-}
-
-export interface GracefulShutdownOptions {
-  signals: SignalSource;
-  exit: (code: number) => void;
-  startTimer: StartTimer;
-  steps: readonly ShutdownStep[];
-  logger: Logger;
-}
-
-export function startNodeTimer(callback: () => void, delayMs: number): () => void {
-  const timer = setTimeout(callback, delayMs);
-  return () => clearTimeout(timer);
-}
 
 export class GracefulShutdown {
   private readonly listeners = new Map<ShutdownSignal, () => void>();
