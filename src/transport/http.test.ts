@@ -1087,11 +1087,12 @@ describe("routeRequest failed-authentication limits", () => {
     }
     await sendFromAddress(limited, THROTTLED_ADDRESS, { authorization: `Basic ${presented}` });
     await sendFromAddress(limited, THROTTLED_ADDRESS, { authorization: LIMITED_TOKEN });
+    await sendFromAddress(limited, "10.0.0.2", { authorization: `Bearer ${presented}` });
     clock.nowMs = AUTH_FAILURE_WINDOW_MS;
     authFailures.sweep();
     const logged = JSON.stringify(logCalls);
 
-    expect(logCalls).toHaveLength(2);
+    expect(logCalls).toHaveLength(4);
     expect(logged).not.toContain(presented);
     expect(logged).not.toContain(LIMITED_TOKEN);
     expect(logged).not.toMatch(/bearer|basic|authorization/i);
