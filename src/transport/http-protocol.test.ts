@@ -764,4 +764,29 @@ describe("HTTP slow tool calls", () => {
       await harness.close();
     }
   });
+
+  it("closes while a 2025-era tool call on the stateless endpoint is still streaming", async () => {
+    const harness = await startSlowToolHarness();
+    const response = await postLegacySlowToolCall(harness.baseUrl);
+    await harness.slow.started.promise;
+    await harness.nextKeepAlive();
+
+    await harness.close();
+
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    await expect(response.text()).rejects.toThrow();
+  });
 });
+
+function postLegacySlowToolCall(baseUrl: URL): Promise<Response> {
+  return fetch(baseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: SLOW_TOOL_NAME, arguments: {} },
+    }),
+  });
+}

@@ -845,6 +845,34 @@ describe("startHttp", () => {
     const noCloseHandle = await startHttp({ ...options, logger }, noCloseFactory);
     await expect(noCloseHandle.close()).resolves.toBeUndefined();
   });
+
+  it("stops listening and then drops the connections still open so handle.close() can finish", async () => {
+    const calls: string[] = [];
+    let finishClose: ((error?: Error) => void) | undefined;
+    const factory: HttpServerFactory = () => ({
+      on() {
+        return this;
+      },
+      listen(_port, _host, onListening) {
+        onListening();
+        return this;
+      },
+      close(callback) {
+        calls.push("close");
+        finishClose = callback;
+        return this;
+      },
+      closeAllConnections() {
+        calls.push("closeAllConnections");
+        finishClose?.();
+      },
+    });
+    const handle = await startHttp(options, factory);
+
+    await handle.close();
+
+    expect(calls).toEqual(["close", "closeAllConnections"]);
+  });
 });
 
 describe("routeRequest Host guard and modern/legacy separation", () => {

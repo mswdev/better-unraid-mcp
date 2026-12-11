@@ -167,6 +167,37 @@ describe("SshShellExecutor idle disconnect", () => {
   });
 });
 
+describe("SshShellExecutor close", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("ends the open connection and cancels the idle disconnect", async () => {
+    const { factory, connections } = fakeFactory();
+    const executor = new SshShellExecutor(settings, factory);
+    await executor.execute("echo one", 1000);
+
+    executor.close();
+
+    expect(connections[0].ended).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does nothing when no connection was ever opened", () => {
+    const { factory, connections } = fakeFactory();
+    const executor = new SshShellExecutor(settings, factory);
+
+    executor.close();
+
+    expect(connections).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("SshShellExecutor channel bounding", () => {
   it("runs at most four concurrent channels, queueing the fifth", async () => {
     const deferred: Array<() => void> = [];
