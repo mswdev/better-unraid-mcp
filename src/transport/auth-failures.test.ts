@@ -235,7 +235,7 @@ describe("AuthFailureTracker logging", () => {
     ]);
   });
 
-  it("only counts later failures from the same source in the same window", () => {
+  it("logs only the first failure from a source in a window", () => {
     const { tracker, lines } = trackerOnClock({ nowMs: 0 });
 
     recordRepeatedly(tracker, failure("missing"), 4);
