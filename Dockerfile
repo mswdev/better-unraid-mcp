@@ -14,12 +14,16 @@ FROM node:24-alpine
 ENV NODE_ENV=production \
     MCP_TRANSPORT=http \
     MCP_HTTP_HOST=0.0.0.0 \
-    MCP_HTTP_PORT=3000
+    MCP_HTTP_PORT=3000 \
+    MCP_DATA_DIR=/data
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/schema ./schema
+# MCP_DATA_DIR: map it to a host folder (on Unraid, under appdata) so its contents survive updates.
+RUN mkdir /data && chown node:node /data
+VOLUME /data
 USER node
 EXPOSE 3000
 # An unauthenticated POST must answer 401 — that proves the server is up AND locked.
