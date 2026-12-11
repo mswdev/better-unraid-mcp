@@ -40,6 +40,36 @@ const STARTER_PLACEHOLDERS = [
   "example-app",
   "example sample starter",
 ];
+const FIXED_CONTAINER_SETTINGS = [
+  { element: "Network", value: "bridge" },
+  { element: "Shell", value: "sh" },
+  { element: "Privileged", value: "false" },
+  { element: "Category", value: "AI: Tools:System" },
+  { element: "MinVer", value: "7.2.0" },
+  { element: "TailscaleStateDir", value: "/data/.tailscale_state" },
+  { element: "TailscaleServe", value: "serve" },
+  { element: "TailscaleServePort", value: CONTAINER_PORT },
+  { element: "TailscaleServeTarget", value: "http://127.0.0.1" },
+];
+const VARIABLE_LAYOUT = [
+  { target: "UNRAID_API_URL", display: "always" },
+  { target: "UNRAID_API_KEY", display: "always" },
+  { target: "MCP_HTTP_BEARER_TOKEN", display: "always" },
+  { target: "MCP_PUBLIC_URL", display: "always" },
+  { target: "MCP_READ_ONLY", display: "always" },
+  { target: "UNRAID_SSH_HOST", display: "always" },
+  { target: "UNRAID_SSH_USER", display: "always" },
+  { target: "UNRAID_SSH_PASSWORD", display: "always" },
+  { target: "UNRAID_ALLOW_SELF_SIGNED", display: "always" },
+  { target: "MCP_HTTP_ALLOWED_HOSTS", display: "advanced" },
+  { target: "MCP_HTTP_SESSIONS", display: "advanced" },
+  { target: "MCP_METRICS_HISTORY", display: "advanced" },
+  { target: "LOG_LEVEL", display: "advanced" },
+  { target: "UNRAID_SSH_PORT", display: "advanced" },
+  { target: "UNRAID_SSH_KEY_PATH", display: "advanced" },
+  { target: "UNRAID_SSH_IDLE_SECONDS", display: "advanced" },
+];
+const PROFILE_DONATION_ELEMENTS = ["DonateLink", "DonateText"];
 const REQUIRED_SOURCE = {
   UNRAID_API_URL: "https://unraid.invalid/graphql",
   UNRAID_API_KEY: "dummy-api-key",
@@ -52,6 +82,7 @@ interface TemplateConfig {
   defaultValue: string;
   mode: string;
   type: string;
+  display: string;
   description: string;
   isRequired: boolean;
   isMasked: boolean;
@@ -79,6 +110,7 @@ function readConfig(element: Element): TemplateConfig {
     defaultValue: element.getAttribute("Default") ?? "",
     mode: element.getAttribute("Mode") ?? "",
     type: element.getAttribute("Type") ?? "",
+    display: element.getAttribute("Display") ?? "",
     description: element.getAttribute("Description") ?? "",
     isRequired: element.getAttribute("Required") === "true",
     isMasked: element.getAttribute("Mask") === "true",
@@ -132,6 +164,7 @@ const variablesWithoutServerDefault = variables.filter(
   (variable) => readServerDefault(variable.target) === undefined,
 );
 const dropDowns = variables.filter((variable) => variable.defaultValue.includes(OPTION_SEPARATOR));
+const profile = parseXml(readRepositoryText(PROFILE_PATH));
 
 function findVariable(name: string): TemplateConfig | undefined {
   return variables.find((variable) => variable.target === name);
@@ -239,6 +272,24 @@ describe("Community Applications template container", () => {
   });
 });
 
+describe("Community Applications template settings", () => {
+  it.each(FIXED_CONTAINER_SETTINGS)("sets $element to $value", ({ element, value }) => {
+    expect(readChildText(template, element)).toBe(value);
+  });
+
+  it("shows the everyday variables first and the rest in the advanced view, in order", () => {
+    const layout = variables.map(({ target, display }) => ({ target, display }));
+
+    expect(layout).toEqual(VARIABLE_LAYOUT);
+  });
+
+  it("suggests a host port other than 3000, which many other apps use", () => {
+    const [port] = configs.filter((config) => config.type === "Port");
+
+    expect([port?.defaultValue, port?.value]).not.toContain(CONTAINER_PORT);
+  });
+});
+
 describe("Community Applications template text", () => {
   it("finds a raw description for every field", () => {
     const rawDescriptions = Array.from(templateText.matchAll(RAW_DESCRIPTION_PATTERN));
@@ -265,9 +316,11 @@ describe("Community Applications template text", () => {
 
 describe("Community Applications repository files", () => {
   it("gives the maintainer profile a non-empty Profile", () => {
-    const profile = parseXml(readRepositoryText(PROFILE_PATH));
-
     expect(readChildText(profile, "Profile") ?? "").toMatch(/\S/);
+  });
+
+  it.each(PROFILE_DONATION_ELEMENTS)("gives the maintainer profile no %s", (element) => {
+    expect(profile.getElementsByTagName(element)).toHaveLength(0);
   });
 
   it("tracks no XML file besides the template and the profile", async () => {
