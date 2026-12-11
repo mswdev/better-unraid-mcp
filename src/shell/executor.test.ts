@@ -20,6 +20,8 @@ const okResult: ShellResult = { stdout: "ok\n", stderr: "", exitCode: 0 };
 
 const settings = { host: "tower.local", port: 22, username: "root", password: "pw" };
 
+const COMMAND_TIMEOUT_MS = 1_000;
+
 /** One controllable fake connection: records commands, close is triggerable. */
 interface FakeConnection extends SshConnection {
   commands: string[];
@@ -179,7 +181,7 @@ describe("SshShellExecutor close", () => {
   it("ends the open connection and cancels the idle disconnect", async () => {
     const { factory, connections } = fakeFactory();
     const executor = new SshShellExecutor(settings, factory);
-    await executor.execute("echo one", 1000);
+    await executor.execute("echo one", COMMAND_TIMEOUT_MS);
 
     executor.close();
 
