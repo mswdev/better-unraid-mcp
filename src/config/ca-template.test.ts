@@ -40,6 +40,11 @@ const STARTER_PLACEHOLDERS = [
   "container_name",
   "example-app",
   "example sample starter",
+  "Internet access for first run",
+  "Initial release",
+  "Persistent config files",
+  "HTTP port for the WebUI",
+  "to run the container as",
 ];
 const FIXED_CONTAINER_SETTINGS = [
   { element: "Network", value: "bridge" },
