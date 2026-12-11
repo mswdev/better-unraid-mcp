@@ -367,14 +367,14 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
   });
 
-  it("appends host and port when the URL uses a non-default port", () => {
+  it("appends only the host name when the URL uses a non-default port", () => {
     const env = loadEnv({
       ...valid,
       MCP_HTTP_ALLOWED_HOSTS: "localhost",
       MCP_PUBLIC_URL: "https://mcp.example.com:8443/mcp",
     });
 
-    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com:8443"]);
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
   });
 
   it("does not append the public host when the list already holds it in another case", () => {
@@ -387,14 +387,18 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["MCP.Example.com", "localhost"]);
   });
 
-  it("does not append host and port when the list already holds them in another case", () => {
+  it("appends the host name even when the list holds that host with a port", () => {
     const env = loadEnv({
       ...valid,
       MCP_HTTP_ALLOWED_HOSTS: "MCP.Example.com:8443,localhost",
       MCP_PUBLIC_URL: "https://mcp.example.com:8443/mcp",
     });
 
-    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["MCP.Example.com:8443", "localhost"]);
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual([
+      "MCP.Example.com:8443",
+      "localhost",
+      "mcp.example.com",
+    ]);
   });
 
   it("keeps a configured allow-list unchanged when MCP_PUBLIC_URL is unset", () => {

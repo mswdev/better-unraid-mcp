@@ -196,7 +196,7 @@ function withPublicHostAllowed(env: Env): Env {
   if (env.MCP_PUBLIC_URL === undefined || allowedHosts === undefined) {
     return env;
   }
-  const publicHost = new URL(env.MCP_PUBLIC_URL).host;
+  const publicHost = new URL(env.MCP_PUBLIC_URL).hostname;
   if (allowedHosts.some((host) => isSameHost(host, publicHost))) {
     return env;
   }
