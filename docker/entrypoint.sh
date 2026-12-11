@@ -81,7 +81,7 @@ refuse_unsafe_tailscale_state() {
   if [ ! -e "$state_dir" ] && [ ! -L "$state_dir" ]; then
     return 0
   fi
-  if [ "$(stat -c '%u:%g' "$state_dir")" != "0:0" ] || [ -n "$(find "$state_dir" -maxdepth 0 -perm /go+w)" ]; then
+  if [ "$(stat -c '%u' "$state_dir")" != "0" ] || [ -n "$(find "$state_dir" -maxdepth 0 -perm /go+w)" ]; then
     echo "better-unraid-mcp-entrypoint: the Tailscale state folder $state_dir must be owned by root and writable only by root" >&2
     exit 1
   fi
