@@ -76,6 +76,17 @@ refuse_unsafe_data_dir_spelling() {
   refuse_data_dir_sharing_tailscale_state "$spelled"
 }
 
+refuse_unsafe_tailscale_state() {
+  state_dir=$(without_trailing_slashes "${TAILSCALE_STATE_DIR:-$VOLUME_ROOT/.tailscale_state}")
+  if [ ! -e "$state_dir" ] && [ ! -L "$state_dir" ]; then
+    return 0
+  fi
+  if [ "$(stat -c '%u:%g' "$state_dir")" != "0:0" ] || [ -n "$(find "$state_dir" -maxdepth 0 -perm /go+w)" ]; then
+    echo "better-unraid-mcp-entrypoint: the Tailscale state folder $state_dir must be owned by root and writable only by root" >&2
+    exit 1
+  fi
+}
+
 deepest_existing_ancestor() {
   ancestor=$1
   while [ -n "$ancestor" ] && [ ! -e "$ancestor" ] && [ ! -L "$ancestor" ]; do
@@ -123,6 +134,7 @@ fi
 
 refuse_unsafe_data_dir_spelling
 secure_volume_root
+refuse_unsafe_tailscale_state
 give_data_dir_to_node
 
 exec su-exec node:node "$@"
