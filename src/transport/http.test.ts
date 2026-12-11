@@ -1205,6 +1205,7 @@ describe("startHttp failed-authentication sweeper", () => {
 });
 
 const TEST_KEEP_ALIVE_MS = 1_000;
+const UNREF_PROBE_KEEP_ALIVE_MS = 4_321;
 const DEFAULT_KEEP_ALIVE_MS = 25_000;
 const SDK_SESSION_KEEP_ALIVE_MS = 15_000;
 const SLOW_TOOL_NAME = "slow_tool";
@@ -1308,9 +1309,46 @@ async function openSlowToolSession(sessionOptions: HttpTransportOptions): Promis
   return /mcp-session-id: (\S+)/i.exec(opened.raw())?.[1] ?? "";
 }
 
+interface CreatedInterval {
+  delay: number | undefined;
+  handle: NodeJS.Timeout;
+}
+
+function recordCreatedIntervals(): CreatedInterval[] {
+  const created: CreatedInterval[] = [];
+  const realSetInterval = globalThis.setInterval;
+  const recordingSetInterval = (callback: () => void, delay?: number) => {
+    const handle = realSetInterval(callback, delay);
+    created.push({ delay, handle });
+    return handle;
+  };
+  vi.spyOn(globalThis, "setInterval").mockImplementation(
+    recordingSetInterval as typeof setInterval,
+  );
+  return created;
+}
+
+async function probeSlowCallKeepAliveTimer(exchange: MemoryExchange) {
+  const created = recordCreatedIntervals();
+  const slow = slowToolServer();
+  const routed = routeRequest(exchange.request, exchange.response, {
+    ...options,
+    buildServer: slow.build,
+    keepAliveMs: UNREF_PROBE_KEEP_ALIVE_MS,
+  });
+  await slow.started.promise;
+  const keepAlive = created.find((entry) => entry.delay === UNREF_PROBE_KEEP_ALIVE_MS);
+  const hasRef = keepAlive?.handle.hasRef();
+  slow.release.resolve();
+  await routed;
+  await exchange.finished;
+  return { isArmed: keepAlive !== undefined, hasRef };
+}
+
 describe("routeRequest slow tool calls", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("streams a slow 2026-07-28 tools/call as SSE and writes nothing before the first keep-alive", async () => {
@@ -1429,5 +1467,23 @@ describe("routeRequest slow tool calls", () => {
     expect(atInterval).toContain(": keepalive\n\n");
     expect(atInterval).not.toContain(SLOW_TOOL_OUTPUT);
     expect(call.raw()).toContain(SLOW_TOOL_OUTPUT);
+  });
+
+  it("unrefs the keep-alive timer of a slow 2026-07-28 tools/call", async () => {
+    const exchange = modernSlowToolExchange();
+
+    const keepAlive = await probeSlowCallKeepAliveTimer(exchange);
+
+    expect(keepAlive.isArmed).toBe(true);
+    expect(keepAlive.hasRef).toBe(false);
+  });
+
+  it("unrefs the keep-alive timer of a slow 2025-era stateless tools/call", async () => {
+    const exchange = memoryExchange("POST", { body: legacySlowToolCall });
+
+    const keepAlive = await probeSlowCallKeepAliveTimer(exchange);
+
+    expect(keepAlive.isArmed).toBe(true);
+    expect(keepAlive.hasRef).toBe(false);
   });
 });
