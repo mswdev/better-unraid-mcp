@@ -1,7 +1,7 @@
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Logger } from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
 import { LiveSnapshotStore } from "../graphql/live-store.js";
 import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
@@ -763,5 +763,55 @@ describe("HTTP slow tool calls", () => {
       await client.close();
       await harness.close();
     }
+  });
+
+  it("closes while a 2025-era tool call on the stateless endpoint is still streaming", async () => {
+    const harness = await startSlowToolHarness();
+    const response = await postLegacySlowToolCall(harness.baseUrl);
+    await harness.slow.started.promise;
+    await harness.nextKeepAlive();
+
+    await harness.close();
+
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    await expect(response.text()).rejects.toThrow();
+  });
+});
+
+function postLegacySlowToolCall(baseUrl: URL): Promise<Response> {
+  return fetch(baseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: SLOW_TOOL_NAME, arguments: {} },
+    }),
+  });
+}
+
+describe("HTTP handle close order", () => {
+  it("ends an open subscriptions/listen stream with its final result when the handle closes", async () => {
+    const server = await startRealHttpHarness();
+    const response = await fetch(server.baseUrl, {
+      method: "POST",
+      headers: modernHeaders({ "mcp-method": "subscriptions/listen" }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "subscriptions/listen",
+        params: {
+          _meta: modernMeta(),
+          notifications: { resourceSubscriptions: ["unraid://live/array"] },
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(server.subs).toHaveLength(1));
+
+    await server.close();
+
+    const message = await readJsonRpcMessage(response);
+    expect(message.result).toMatchObject({ resultType: "complete" });
   });
 });
