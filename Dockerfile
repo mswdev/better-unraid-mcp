@@ -18,22 +18,24 @@ ENV NODE_ENV=production \
     MCP_TRANSPORT=http \
     MCP_HTTP_HOST=0.0.0.0 \
     MCP_HTTP_PORT=3000 \
-    MCP_DATA_DIR=/data
+    MCP_DATA_DIR=/data/server
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/schema ./schema
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/better-unraid-mcp-entrypoint
-# MCP_DATA_DIR: map it to a host folder (on Unraid, under appdata) so its contents survive updates.
-RUN mkdir /data && chown node:node /data
+# Map /data to a host folder (on Unraid, under appdata) so its contents survive updates.
+# /data stays root-owned so the server cannot move or replace what root keeps there, such as
+# Tailscale state; the server writes only to MCP_DATA_DIR (/data/server) inside it.
+RUN mkdir -m 0755 /data && mkdir /data/server && chown node:node /data/server
 VOLUME /data
 EXPOSE 3000
 # Passes in stdio mode, which has no listener; otherwise GET /healthz must succeed.
 # Blank variables count as unset, as they do for the server.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=5s --retries=3 \
   CMD [ "${MCP_TRANSPORT:-stdio}" = "stdio" ] || wget -q -O /dev/null "http://127.0.0.1:${MCP_HTTP_PORT:-3000}/healthz" || exit 1
-# Starts as root so Unraid's Tailscale hook can run and /data can be handed to node;
+# Starts as root so Unraid's Tailscale hook can run and MCP_DATA_DIR can be handed to node;
 # the entrypoint then runs the server as node.
 # Unraid joins these lists with spaces and splits them again, so no item may contain a space.
 ENTRYPOINT ["/usr/local/bin/better-unraid-mcp-entrypoint"]
