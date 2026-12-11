@@ -729,6 +729,25 @@ docker run -i --rm \
 
 The Unraid API key controls your server. Give it the least privilege you need, keep it only in environment variables or your client's secret store, and never commit it to version control.
 
+### Before you expose it to the internet
+
+Anyone who can reach the server's address and has the bearer token can use every tool it offers, with your API key's permissions. With full control on (**Read-only mode** `false`, the template's default) and an ADMIN key, that includes stopping the array, removing containers, and installing plugins, which run code as root on the server. With the SSH fields filled in, it also includes running any command on the server as the SSH user (`root` by default), reading any file there, and rebooting the server. The confirmation gates stop accidents, not someone who has the token: a client can send `confirm: true` itself.
+
+These settings limit what an exposed server can do:
+
+- **Read-only mode** (`MCP_READ_ONLY=true`): the tools that can change the server aren't offered at all.
+- **A VIEWER API key**: the Unraid API refuses changes, whatever the server asks for.
+- **Empty SSH fields**: no host tools and no shell.
+- **A strong bearer token**: generate it with `openssl rand -hex 32` and use it for this server only. The server refuses a token shorter than 32 characters.
+- **Authentication left on**: never set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` on a server the internet can reach. The Unraid template has no field for it.
+- **HTTPS in front**: the server itself speaks plain HTTP, so without HTTPS the token can be read on its way. Put HTTPS in front of the server before it leaves your LAN.
+
+Failed sign-ins are logged at `warn` level, so the default `info` log level includes them: one line for the first failure from an address in each 60-second window, then a summary ([Remote HTTP transport](#remote-http-transport) has the details). On Unraid, read them on the **Docker** tab: click the container's icon and choose **Logs**. Elsewhere, run `docker logs` with the container's name. Behind a reverse proxy or a tunnel, the logged address is the proxy's or the tunnel's, not the client's.
+
+Unraid saves every value you enter in the template, including the API key, the bearer token and the SSH password, in the template file on the flash drive (`/boot/config/plugins/dockerMan/templates-user/my-Better-Unraid-MCP.xml`), so a copy of the flash drive holds them too.
+
+With Unraid's **Use Tailscale** option on, keep Tailscale's state folder directly inside the appdata folder, as the template does (`/data/.tailscale_state`), never inside the `server` sub-folder. That sub-folder belongs to the server's user, so the container refuses to start with Tailscale's state there.
+
 ## FAQ
 
 ### What is an Unraid MCP server?
