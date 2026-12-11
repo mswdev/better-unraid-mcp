@@ -15,7 +15,7 @@ import { RequestStateStore } from "./tools/_shared/confirmation/request-state.js
 import { registerSecretValues } from "./tools/_shared/redact.js";
 import type { RegistryOptions } from "./tools/registry.js";
 import { runConnectionDoctor } from "./tools/system/connection-doctor.js";
-import { AuthFailureTracker } from "./transport/auth-failures.js";
+import { AuthFailureTracker } from "./transport/AuthFailureTracker.js";
 import { startHttp } from "./transport/http.js";
 import { SessionStore } from "./transport/http-sessions.js";
 import { startStdio } from "./transport/stdio.js";

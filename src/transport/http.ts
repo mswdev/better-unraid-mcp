@@ -15,13 +15,11 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { LiveResourceHub } from "../resources/live-resources.js";
-import {
-  AUTH_FAILURE_SWEEP_INTERVAL_MS,
-  type AuthFailureKind,
-  type AuthFailureTracker,
-  describeAuthFailure,
-} from "./auth-failures.js";
+import type { AuthFailureTracker } from "./AuthFailureTracker.js";
+import { AUTH_FAILURE_SWEEP_INTERVAL_MS } from "./auth-failure-limits.js";
+import type { AuthFailureKind } from "./auth-failure-types.js";
 import { authorizeRequest } from "./authorization.js";
+import { describeAuthFailure } from "./describe-auth-failure.js";
 import { answerHealthCheck, HEALTH_CHECK_PATH } from "./health-check.js";
 import { isAllowedHost } from "./host-guard.js";
 import { SESSION_SWEEP_INTERVAL_MS, type SessionStore } from "./http-sessions.js";

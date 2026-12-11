@@ -1,34 +1,19 @@
-import type { IncomingMessage } from "node:http";
-import type { Logger } from "pino";
+import {
+  AUTH_FAILURE_WINDOW_MS,
+  MAX_INVALID_CREDENTIALS_PER_WINDOW,
+  MAX_LOGGED_FORWARDED_FOR_LENGTH,
+  MAX_TRACKED_SOURCES,
+} from "./auth-failure-limits.js";
+import type {
+  AuthFailure,
+  AuthFailureTrackerOptions,
+  AuthFailureVerdict,
+} from "./auth-failure-types.js";
 
-export const AUTH_FAILURE_WINDOW_MS = 60_000;
-export const AUTH_FAILURE_SWEEP_INTERVAL_MS = 60_000;
-export const MAX_INVALID_CREDENTIALS_PER_WINDOW = 10;
-export const MAX_TRACKED_SOURCES = 1024;
-export const MAX_LOGGED_FORWARDED_FOR_LENGTH = 256;
-
-const UNKNOWN_SOURCE = "unknown";
 const MS_PER_SECOND = 1000;
 const MIN_RETRY_AFTER_SECONDS = 1;
 const FIRST_FAILURE_MESSAGE = "HTTP authentication failed";
 const SUMMARY_MESSAGE = "HTTP authentication failures in the last window";
-
-export type AuthFailureKind = "missing" | "invalid";
-
-export interface AuthFailure {
-  source: string;
-  kind: AuthFailureKind;
-  forwardedFor?: string;
-}
-
-export type AuthFailureVerdict =
-  | { isThrottled: false }
-  | { isThrottled: true; retryAfterSeconds: number };
-
-export interface AuthFailureTrackerOptions {
-  logger: Logger;
-  now: () => number;
-}
 
 interface FailureWindow {
   source: string;
@@ -39,15 +24,6 @@ interface FailureWindow {
 }
 
 const NOT_THROTTLED: AuthFailureVerdict = { isThrottled: false };
-
-export function describeAuthFailure(request: IncomingMessage, kind: AuthFailureKind): AuthFailure {
-  const forwardedFor = request.headers?.["x-forwarded-for"];
-  return {
-    source: request.socket?.remoteAddress ?? UNKNOWN_SOURCE,
-    kind,
-    forwardedFor: typeof forwardedFor === "string" ? forwardedFor : undefined,
-  };
-}
 
 function pickEarlierStarted(first: FailureWindow, second: FailureWindow): FailureWindow {
   return second.startedAt < first.startedAt ? second : first;

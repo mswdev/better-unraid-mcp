@@ -3,11 +3,8 @@ import { Duplex } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  AUTH_FAILURE_SWEEP_INTERVAL_MS,
-  AUTH_FAILURE_WINDOW_MS,
-  AuthFailureTracker,
-} from "./auth-failures.js";
+import { AuthFailureTracker } from "./AuthFailureTracker.js";
+import { AUTH_FAILURE_SWEEP_INTERVAL_MS, AUTH_FAILURE_WINDOW_MS } from "./auth-failure-limits.js";
 import {
   type HttpServerFactory,
   type HttpTransportOptions,

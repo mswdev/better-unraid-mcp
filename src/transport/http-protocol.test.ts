@@ -9,7 +9,7 @@ import { LiveResourceHub } from "../resources/live-resources.js";
 import { buildServer } from "../server.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
-import { AuthFailureTracker } from "./auth-failures.js";
+import { AuthFailureTracker } from "./AuthFailureTracker.js";
 import { startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
 import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
