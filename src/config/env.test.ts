@@ -10,6 +10,10 @@ const valid = {
 const MINIMUM_BEARER_TOKEN_LENGTH = 32;
 const SHORT_BEARER_TOKEN = "too-short-bearer-token".padEnd(MINIMUM_BEARER_TOKEN_LENGTH - 1, "x");
 const MINIMUM_BEARER_TOKEN = "minimum-bearer-token".padEnd(MINIMUM_BEARER_TOKEN_LENGTH, "x");
+const TRAILING_SPACE_BEARER_TOKEN = `${"a".repeat(MINIMUM_BEARER_TOKEN_LENGTH - 1)} `;
+const LEADING_SPACE_BEARER_TOKEN = ` ${"a".repeat(MINIMUM_BEARER_TOKEN_LENGTH)}`;
+const BEARER_TOKEN_WHITESPACE_MESSAGE =
+  "MCP_HTTP_BEARER_TOKEN must not start or end with whitespace when MCP_TRANSPORT=http";
 
 function loadEnvFailure(source: Record<string, string | undefined>): string {
   try {
@@ -127,6 +131,42 @@ describe("loadEnv HTTP authentication", () => {
     const env = loadEnv({ ...valid, MCP_TRANSPORT: "stdio", MCP_HTTP_BEARER_TOKEN: "short" });
 
     expect(env.MCP_HTTP_BEARER_TOKEN).toBe("short");
+  });
+
+  it("rejects an http bearer token that ends with whitespace", () => {
+    const source = {
+      ...valid,
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_BEARER_TOKEN: TRAILING_SPACE_BEARER_TOKEN,
+    };
+
+    const failure = loadEnvFailure(source);
+
+    expect(failure).toContain(BEARER_TOKEN_WHITESPACE_MESSAGE);
+    expect(failure).not.toContain(TRAILING_SPACE_BEARER_TOKEN);
+  });
+
+  it("rejects an http bearer token that starts with whitespace", () => {
+    const source = {
+      ...valid,
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_BEARER_TOKEN: LEADING_SPACE_BEARER_TOKEN,
+    };
+
+    const failure = loadEnvFailure(source);
+
+    expect(failure).toContain(BEARER_TOKEN_WHITESPACE_MESSAGE);
+    expect(failure).not.toContain(LEADING_SPACE_BEARER_TOKEN);
+  });
+
+  it("accepts a padded bearer token in stdio mode, where it is unused", () => {
+    const env = loadEnv({
+      ...valid,
+      MCP_TRANSPORT: "stdio",
+      MCP_HTTP_BEARER_TOKEN: LEADING_SPACE_BEARER_TOKEN,
+    });
+
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBe(LEADING_SPACE_BEARER_TOKEN);
   });
 
   it("accepts http transport with explicit unauthenticated opt-in", () => {

@@ -140,10 +140,25 @@ function findBearerTokenLengthIssue(env: ParsedEnv): EnvIssue | undefined {
   };
 }
 
+function findBearerTokenWhitespaceIssue(env: ParsedEnv): EnvIssue | undefined {
+  const token = env.MCP_HTTP_BEARER_TOKEN;
+  if (env.MCP_TRANSPORT !== "http" || token === undefined) {
+    return undefined;
+  }
+  if (token === token.trim()) {
+    return undefined;
+  }
+  return {
+    path: "MCP_HTTP_BEARER_TOKEN",
+    message: "MCP_HTTP_BEARER_TOKEN must not start or end with whitespace when MCP_TRANSPORT=http",
+  };
+}
+
 const ENV_CHECKS = [
   findSshCredentialIssue,
   findHttpAuthenticationIssue,
   findBearerTokenLengthIssue,
+  findBearerTokenWhitespaceIssue,
 ];
 
 const EnvSchema = EnvObjectSchema.superRefine((env, context) => {

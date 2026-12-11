@@ -499,7 +499,7 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | `UNRAID_ALLOW_SELF_SIGNED` | no | `false` | Set `true` only for a self-signed TLS certificate on the LAN. |
 | `MCP_READ_ONLY` | no | `false` | Set `true` to register only the read-only tools. |
 | `MCP_METRICS_HISTORY` | no | `false` | Set `true` to record CPU, memory, and network history in memory (30-second min/avg/max buckets, 24 hours, cleared on restart) for `metrics_history` and `unraid://live/history`. Keeps one WebSocket open to the server. |
-| `MCP_HTTP_BEARER_TOKEN` | http | | Required for the `http` transport: clients must send `Authorization: Bearer <token>`. It must be at least 32 characters, or the server refuses to start in `http` mode; generate one with `openssl rand -hex 32`. |
+| `MCP_HTTP_BEARER_TOKEN` | http | | Required for the `http` transport: clients must send `Authorization: Bearer <token>`. It must be at least 32 characters, with no leading or trailing whitespace, or the server refuses to start in `http` mode; generate one with `openssl rand -hex 32`. |
 | `MCP_HTTP_ALLOW_UNAUTHENTICATED` | no | `false` | Explicit opt-in to run the `http` transport with no auth (trusted networks only). Has no effect while `MCP_HTTP_BEARER_TOKEN` is set: a token that is set is always enforced, and the 32-character minimum still applies. |
 | `LOG_LEVEL` | no | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. |
 | `UNRAID_SSH_HOST` | no | | Turns on every tool marked SSH above, plus the SSH fallback for `docker_stats`. Requires a password or key path. |
@@ -539,7 +539,7 @@ By default the HTTP endpoint runs statelessly: `2026-07-28` clients negotiate vi
 
 On the stateless endpoint, every successful answer to a request is an SSE stream. While a tool call runs, the server writes a `: keepalive` comment every 25 seconds (every 15 seconds on session-mode streams) until the result is sent or the client disconnects, so a reverse proxy that closes quiet connections doesn't cut off slow calls such as `user_script_run`, `shell_exec`, or `flash_backup`. Rejected requests still get a JSON error body with their HTTP status.
 
-The server **refuses to start** in HTTP mode without `MCP_HTTP_BEARER_TOKEN`, or with one shorter than 32 characters. To run an open endpoint on a trusted network on purpose, leave the token unset and set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the server logs a warning at startup.
+The server **refuses to start** in HTTP mode without `MCP_HTTP_BEARER_TOKEN`, or with one shorter than 32 characters or with leading or trailing whitespace. To run an open endpoint on a trusted network on purpose, leave the token unset and set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the server logs a warning at startup.
 
 `/mcp` answers a method it doesn't serve with 405 Method Not Allowed and an `Allow` header (`POST`, or `POST, GET, DELETE` with `MCP_HTTP_SESSIONS=true`) before it checks the `Host` header or the token. Without sessions, a client probing `GET /mcp` for an event stream learns from the 405 that there isn't one. Any other path gets 404, except the health endpoint.
 
