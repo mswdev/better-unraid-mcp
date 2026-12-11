@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
-# Better Unraid MCP — HTTP transport image for remote/hosted MCP clients.
-# The server refuses to start without MCP_HTTP_BEARER_TOKEN (see README → Docker).
+# Better Unraid MCP image. Serves the HTTP transport on port 3000 for remote/hosted MCP clients,
+# or stdio with MCP_TRANSPORT=stdio and docker run -i.
+# In HTTP mode the server refuses to start without MCP_HTTP_BEARER_TOKEN unless
+# MCP_HTTP_ALLOW_UNAUTHENTICATED=true (see README → Docker).
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
