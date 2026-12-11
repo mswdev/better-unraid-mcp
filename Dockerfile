@@ -38,8 +38,8 @@ EXPOSE 3000
 # Blank variables count as unset, as they do for the server.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=5s --retries=3 \
   CMD [ "${MCP_TRANSPORT:-stdio}" = "stdio" ] || wget -q -O /dev/null "http://127.0.0.1:${MCP_HTTP_PORT:-3000}/healthz" || exit 1
-# Starts as root so Unraid's Tailscale hook can run and MCP_DATA_DIR can be handed to node;
-# the entrypoint then runs the server as node.
+# Starts as root so Unraid's Tailscale hook can run and the entrypoint can keep /data root-owned
+# and hand MCP_DATA_DIR to node; the entrypoint then runs the server as node.
 # Unraid joins these lists with spaces and splits them again, so no item may contain a space.
 ENTRYPOINT ["/usr/local/bin/better-unraid-mcp-entrypoint"]
 CMD ["node", "/app/dist/index.js"]
