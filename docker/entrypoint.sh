@@ -7,7 +7,7 @@ set -eu
 
 give_data_dir_to_node() {
   mkdir -p "$MCP_DATA_DIR"
-  # The directory itself only, never recursively: Tailscale keeps root-owned state inside it.
+  # Only this directory, never its contents or its parent: /data itself stays root-owned.
   if [ "$(stat -c '%u:%g' "$MCP_DATA_DIR")" != "$(id -u node):$(id -g node)" ]; then
     chown node:node "$MCP_DATA_DIR"
   fi
