@@ -94,7 +94,7 @@ describe("AuthFailureTracker record", () => {
     const { tracker } = trackerOnClock(clock);
     recordRepeatedly(tracker, failure("invalid"), MAX_INVALID_CREDENTIALS_PER_WINDOW);
 
-    clock.nowMs = 30_500;
+    clock.nowMs = 30_900;
     const verdict = tracker.record(failure("invalid"));
 
     expect(verdict).toEqual({ throttled: true, retryAfterSeconds: 30 });
