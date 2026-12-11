@@ -26,7 +26,8 @@ RUN mkdir /data && chown node:node /data
 VOLUME /data
 USER node
 EXPOSE 3000
-# An unauthenticated POST must answer 401 — that proves the server is up AND locked.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD wget -q -O /dev/null -S --post-data='{}' --header='Content-Type: application/json' http://127.0.0.1:3000/mcp 2>&1 | grep -q "401" || exit 1
+# Passes in stdio mode, which has no listener; otherwise GET /healthz must succeed.
+# Blank variables count as unset, as they do for the server.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=5s --retries=3 \
+  CMD [ "${MCP_TRANSPORT:-stdio}" = "stdio" ] || wget -q -O /dev/null "http://127.0.0.1:${MCP_HTTP_PORT:-3000}/healthz" || exit 1
 CMD ["node", "dist/index.js"]
