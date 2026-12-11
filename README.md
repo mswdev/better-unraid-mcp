@@ -764,7 +764,7 @@ Unraid 7.2 or newer, where the GraphQL API is built into the OS. Three Docker to
 
 ### Do I have to install anything on my Unraid server?
 
-No. The MCP server runs on your own computer with `npx` and reaches Unraid over the network with an API key. If you would rather host it, the Docker image serves the same tools over HTTP; see [Docker](#docker-http-transport).
+Not if you run it on your own computer: `npx` starts the MCP server there, and it reaches Unraid over the network with an API key. If you want it always on and reachable from your other computers, or from cloud clients once HTTPS is in front of it, install the container on the Unraid server instead; see [Run it on your Unraid server](#run-it-on-your-unraid-server). The same Docker image also runs on any other Docker host; see [Docker](#docker-http-transport).
 
 ### Which AI clients does it work with?
 
