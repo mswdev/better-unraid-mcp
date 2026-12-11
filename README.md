@@ -518,13 +518,14 @@ For remote or hosted clients, run over Streamable HTTP instead of stdio:
 
 ```bash
 export MCP_HTTP_BEARER_TOKEN="$(openssl rand -hex 32)"
+echo "$MCP_HTTP_BEARER_TOKEN"
 MCP_TRANSPORT=http \
 UNRAID_API_URL=https://tower.local/graphql \
 UNRAID_API_KEY=your-api-key \
 npx -y better-unraid-mcp@latest
 ```
 
-The MCP endpoint is then `POST http://host:3000/mcp`, and every MCP request must carry the token. Answers come back as an SSE stream (`text/event-stream`), so the `Accept` header lists it alongside `application/json`:
+The MCP endpoint is then `POST http://host:3000/mcp`, and every MCP request must carry the token. The `echo` line prints it before the server starts: give that value to your client, and set `MCP_HTTP_BEARER_TOKEN` to the same value in the shell you run curl from. Answers come back as an SSE stream (`text/event-stream`), so the `Accept` header lists it alongside `application/json`:
 
 ```bash
 curl -X POST http://host:3000/mcp \
