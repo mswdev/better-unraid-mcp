@@ -1345,6 +1345,25 @@ async function probeSlowCallKeepAliveTimer(exchange: MemoryExchange) {
   return { isArmed: keepAlive !== undefined, hasRef };
 }
 
+async function disconnectDuringSlowCall(input: {
+  exchange: MemoryExchange;
+  slow: SlowToolServer;
+  routeOptions: HttpTransportOptions;
+  keepAliveWaitMs: number;
+}) {
+  const routed = routeRequest(input.exchange.request, input.exchange.response, input.routeOptions);
+  await input.slow.started.promise;
+  await advanceKeepAliveClock(input.keepAliveWaitMs);
+  const timersBeforeDisconnect = vi.getTimerCount();
+  input.exchange.request.socket.destroy();
+  await routed;
+  await flushSocketWrites();
+  const timersAfterDisconnect = vi.getTimerCount();
+  input.slow.release.resolve();
+  await flushSocketWrites();
+  return { timersBeforeDisconnect, timersAfterDisconnect, written: input.exchange.raw() };
+}
+
 describe("routeRequest slow tool calls", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -1467,6 +1486,44 @@ describe("routeRequest slow tool calls", () => {
     expect(atInterval).toContain(": keepalive\n\n");
     expect(atInterval).not.toContain(SLOW_TOOL_OUTPUT);
     expect(call.raw()).toContain(SLOW_TOOL_OUTPUT);
+  });
+
+  it("stops the keep-alive of a slow 2025-era stateless tools/call when the client disconnects", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const exchange = memoryExchange("POST", { body: legacySlowToolCall });
+
+    const observed = await disconnectDuringSlowCall({
+      exchange,
+      slow,
+      routeOptions: { ...options, buildServer: slow.build, keepAliveMs: TEST_KEEP_ALIVE_MS },
+      keepAliveWaitMs: TEST_KEEP_ALIVE_MS,
+    });
+
+    expect(observed.timersBeforeDisconnect).toBe(1);
+    expect(observed.timersAfterDisconnect).toBe(0);
+    expect(observed.written).not.toContain(SLOW_TOOL_OUTPUT);
+  });
+
+  it("stops the keep-alive of a slow session tools/call when the client disconnects", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const slow = slowToolServer();
+    const sessionStore = new SessionStore({ buildServer: slow.build, logger: noopLogger });
+    const sessionOptions = { ...options, sessionStore };
+    const sessionId = await openSlowToolSession(sessionOptions);
+    const exchange = memoryExchange("POST", { body: legacySlowToolCall, sessionId });
+
+    const observed = await disconnectDuringSlowCall({
+      exchange,
+      slow,
+      routeOptions: sessionOptions,
+      keepAliveWaitMs: SDK_SESSION_KEEP_ALIVE_MS,
+    });
+    await sessionStore.closeAll();
+
+    expect(observed.timersBeforeDisconnect).toBe(1);
+    expect(observed.timersAfterDisconnect).toBe(0);
+    expect(observed.written).not.toContain(SLOW_TOOL_OUTPUT);
   });
 
   it("unrefs the keep-alive timer of a slow 2026-07-28 tools/call", async () => {
