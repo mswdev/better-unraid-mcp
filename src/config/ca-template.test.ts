@@ -14,6 +14,7 @@ const CONTAINER_PORT = "3000";
 const DATA_FOLDER = "/data";
 const SSH_KEY_PATH_VARIABLE = "UNRAID_SSH_KEY_PATH";
 const OPTION_SEPARATOR = "|";
+const CHECKED_CONFIG_TYPES = ["Port", "Path", "Variable"];
 const TAILSCALE_PREFIX = "TAILSCALE_";
 const XML_MIME_TYPE = "text/xml";
 const XML_FILE_PATTERN = /\.xml$/i;
@@ -135,6 +136,16 @@ const dropDowns = variables.filter((variable) => variable.defaultValue.includes(
 function findVariable(name: string): TemplateConfig | undefined {
   return variables.find((variable) => variable.target === name);
 }
+
+describe("Community Applications template fields", () => {
+  it("spells every field type the way these checks read it", () => {
+    const uncheckedTypes = configs
+      .map((config) => config.type)
+      .filter((type) => !CHECKED_CONFIG_TYPES.includes(type));
+
+    expect(uncheckedTypes).toEqual([]);
+  });
+});
 
 describe("Community Applications template variables", () => {
   it("names only variables the server's environment schema knows", () => {
