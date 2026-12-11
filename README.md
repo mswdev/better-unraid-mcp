@@ -582,7 +582,7 @@ The image declares a volume at `/data` and sets `MCP_DATA_DIR=/data/server` as t
 
 The container starts as root only to create `MCP_DATA_DIR` if it is missing and give that one directory, not its contents or its parent, to the unprivileged `node` user (uid 1000). It then runs the server as `node`. The application files under `/app` belong to root, so the server can read and run them but not change them. `docker run --user <uid>:<gid>` with a non-root uid still works: the server runs as that user, and the entrypoint leaves the data directory untouched. With `--user 0` or `--user root` the entrypoint behaves as it does by default and still runs the server as `node`.
 
-When `docker stop` sends SIGTERM, the server closes its connections and exits within 5 seconds, inside Docker's default 10-second grace period.
+Once the server has logged that it is ready, `docker stop`'s SIGTERM makes it close its connections and exit within 5 seconds, inside Docker's default 10-second grace period.
 
 To run the image as a local stdio server instead, set `MCP_TRANSPORT=stdio` and keep stdin open with `-i`. Stdio mode needs no bearer token:
 
