@@ -19,7 +19,8 @@ const TAILSCALE_PREFIX = "TAILSCALE_";
 const XML_MIME_TYPE = "text/xml";
 const XML_FILE_PATTERN = /\.xml$/i;
 const RAW_DESCRIPTION_PATTERN = /\bDescription\s*=\s*(["'])(?<text>.*?)\1/gs;
-const RAW_PROSE_ELEMENT_PATTERN = /<(Overview|Requires)>(?<text>.*?)<\/\1>/gs;
+const RAW_PROSE_ELEMENT_PATTERN = /<(Overview|Requires)\b[^>]*>(?<text>.*?)<\/\1>/gs;
+const PROSE_ELEMENT_NAMES = ["Overview", "Requires"];
 const MARKUP_OR_BARE_AMPERSAND = /[<>[\]]|&(?!amp;)/;
 const REQUIRED_HTTP_VARIABLES = ["UNRAID_API_URL", "UNRAID_API_KEY", "MCP_HTTP_BEARER_TOKEN"];
 const SECRET_VARIABLES = ["UNRAID_API_KEY", "MCP_HTTP_BEARER_TOKEN", "UNRAID_SSH_PASSWORD"];
@@ -311,6 +312,21 @@ describe("Community Applications template text", () => {
     const placeholders = STARTER_PLACEHOLDERS.filter((placeholder) => text.includes(placeholder));
 
     expect(placeholders).toEqual([]);
+  });
+});
+
+describe("Community Applications template overview", () => {
+  it("has an overview", () => {
+    expect(readChildText(template, "Overview") ?? "").toMatch(/\S/);
+  });
+
+  it("finds the raw text of every overview and requirements element", () => {
+    const rawProseElements = Array.from(templateText.matchAll(RAW_PROSE_ELEMENT_PATTERN));
+    const proseElements = PROSE_ELEMENT_NAMES.flatMap((name) =>
+      Array.from(template.getElementsByTagName(name)),
+    );
+
+    expect(rawProseElements).toHaveLength(proseElements.length);
   });
 });
 
