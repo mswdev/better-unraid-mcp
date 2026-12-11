@@ -9,7 +9,15 @@ const bundle = `build/better-unraid-mcp-${version}.mcpb`;
 
 rmSync("build", { recursive: true, force: true });
 mkdirSync(STAGE, { recursive: true });
-for (const entry of ["dist", "schema", "manifest.json", "package.json", "package-lock.json"]) {
+const STAGED_ENTRIES = [
+  "dist",
+  "schema",
+  "assets/icon.png",
+  "manifest.json",
+  "package.json",
+  "package-lock.json",
+];
+for (const entry of STAGED_ENTRIES) {
   cpSync(entry, `${STAGE}/${entry}`, { recursive: true });
 }
 execSync("npm ci --omit=dev --ignore-scripts --no-audit --no-fund", {

@@ -9,6 +9,13 @@
   },
   "version": "0.5.0",
   "websiteUrl": "https://github.com/mswdev/better-unraid-mcp#readme",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/assets/icon.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",
