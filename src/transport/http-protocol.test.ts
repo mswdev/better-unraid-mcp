@@ -1,7 +1,7 @@
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Logger } from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
 import { LiveSnapshotStore } from "../graphql/live-store.js";
 import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
@@ -790,3 +790,28 @@ function postLegacySlowToolCall(baseUrl: URL): Promise<Response> {
     }),
   });
 }
+
+describe("HTTP handle close order", () => {
+  it("ends an open subscriptions/listen stream with its final result when the handle closes", async () => {
+    const server = await startRealHttpHarness();
+    const response = await fetch(server.baseUrl, {
+      method: "POST",
+      headers: modernHeaders({ "mcp-method": "subscriptions/listen" }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "subscriptions/listen",
+        params: {
+          _meta: modernMeta(),
+          notifications: { resourceSubscriptions: ["unraid://live/array"] },
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(server.subs).toHaveLength(1));
+
+    await server.close();
+
+    const message = await readJsonRpcMessage(response);
+    expect(message.result).toMatchObject({ resultType: "complete" });
+  });
+});
