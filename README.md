@@ -614,11 +614,11 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `UNRAID_API_URL` | yes | | Full Unraid GraphQL endpoint, including `/graphql`. |
+| `UNRAID_API_URL` | yes | | Full Unraid GraphQL endpoint, including `/graphql`. From a container, use the server's LAN address, never `localhost`; see [step 4](#4-fill-in-the-template) of running it on Unraid. |
 | `UNRAID_API_KEY` | yes | | API key from Quick start step 1. |
-| `MCP_TRANSPORT` | no | `stdio` | `stdio` (local clients) or `http` (remote clients). |
-| `MCP_HTTP_PORT` | no | `3000` | Port for the `http` transport. |
-| `MCP_HTTP_HOST` | no | `127.0.0.1` | Bind address for the `http` transport. |
+| `MCP_TRANSPORT` | no | `stdio` (`http` in the Docker image) | `stdio` (local clients) or `http` (remote clients). |
+| `MCP_HTTP_PORT` | no | `3000` | Port for the `http` transport. The Unraid template maps the container's port 3000 to port 3737 on the server. |
+| `MCP_HTTP_HOST` | no | `127.0.0.1` (`0.0.0.0` in the Docker image) | Bind address for the `http` transport. |
 | `MCP_HTTP_ALLOWED_HOSTS` | no | | Comma-separated `Host` allow-list; turns on DNS-rebinding protection. The host of `MCP_PUBLIC_URL` is added to it automatically. |
 | `MCP_PUBLIC_URL` | no | | The public address your clients use for the MCP endpoint, such as `https://mcp.example.com/mcp` or `https://mcp.example.com:8443/mcp`. It must be `https`, with the path `/mcp` (a trailing slash is accepted) at the host root (no prefix such as `/unraid/mcp`) and no username, password, query string, or fragment; otherwise the server refuses to start. When `MCP_HTTP_ALLOWED_HOSTS` is set, this URL's host name (without any port) is added to that allow-list, so that host is then accepted on any port. Setting it alone leaves the allow-list off. |
 | `UNRAID_ALLOW_SELF_SIGNED` | no | `false` | Set `true` only for a self-signed TLS certificate on the LAN. |
@@ -627,13 +627,14 @@ The server is built on the MCP TypeScript SDK v2 (protocol revision 2026-07-28).
 | `MCP_HTTP_BEARER_TOKEN` | http | | Required for the `http` transport: clients must send `Authorization: Bearer <token>`. It must be at least 32 characters, with no leading or trailing whitespace, or the server refuses to start in `http` mode; generate one with `openssl rand -hex 32`. |
 | `MCP_HTTP_ALLOW_UNAUTHENTICATED` | no | `false` | Explicit opt-in to run the `http` transport with no auth (trusted networks only). Has no effect while `MCP_HTTP_BEARER_TOKEN` is set: a token that is set is always enforced, and the 32-character minimum still applies. |
 | `LOG_LEVEL` | no | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. |
-| `UNRAID_SSH_HOST` | no | | Turns on every tool marked SSH above, plus the SSH fallback for `docker_stats`. Requires a password or key path. |
+| `UNRAID_SSH_HOST` | no | | Turns on every tool marked SSH above, plus the SSH fallback for `docker_stats`. Requires a password or key path; without either, the server refuses to start. |
 | `UNRAID_SSH_PORT` | no | `22` | SSH port. |
 | `UNRAID_SSH_USER` | no | `root` | SSH user. Unraid administration is normally done as `root`. |
 | `UNRAID_SSH_PASSWORD` | no | | SSH password. Prefer `UNRAID_SSH_KEY_PATH` where you can. |
-| `UNRAID_SSH_KEY_PATH` | no | | Path to an SSH private key file (readable by the MCP server process). |
+| `UNRAID_SSH_KEY_PATH` | no | | Path to an SSH private key file, readable by the MCP server process (user ID 1000 in the Docker image). |
 | `UNRAID_SSH_IDLE_SECONDS` | no | `90` | Idle seconds before the persistent SSH connection closes (it reconnects when next needed). |
 | `MCP_HTTP_SESSIONS` | no | `false` | Set `true` to enable stateful HTTP sessions (`mcp-session-id`, `GET` SSE, `DELETE`) for 2025-era HTTP clients alongside stateless `2026-07-28`. Without it, `/mcp` serves only `POST`. |
+| `MCP_DATA_DIR` | no | `/data/server` in the Docker image | Set by the Docker image; the server itself doesn't read it in this release. On start, the container creates this folder inside `/data` and gives it to the server's user (uid 1000) for the server's data, and nothing is stored there yet. It must stay a folder inside `/data`; see [Docker](#docker-http-transport). |
 
 A variable that is empty or only whitespace counts as unset: its default applies, and a required one stops startup as if it were missing. See [`.env.example`](.env.example) for a copy-paste template.
 
