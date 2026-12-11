@@ -70,14 +70,14 @@ function mcpUrlOf(nodeServer: HttpServer | undefined): URL {
   return new URL(`http://127.0.0.1:${address.port}/mcp`);
 }
 
-async function startRealHttpHarness(
-  options: {
-    sessions?: boolean;
-    allowedHosts?: string[];
-    bearerToken?: string;
-    now?: () => number;
-  } = {},
-) {
+type HarnessOptions = {
+  sessions?: boolean;
+  allowedHosts?: string[];
+  bearerToken?: string;
+  now?: () => number;
+};
+
+async function startRealHttpHarness(options: HarnessOptions = {}) {
   const { feed, subs } = fakeFeed();
   const { client, calls } = fakeGraphql();
   const liveStore = new LiveSnapshotStore(() => 1_000);
@@ -235,19 +235,9 @@ describe("HTTP 2026-07-28 protocol integration", () => {
 
       const authHeader = { authorization: "Bearer top-secret-token" };
       // Valid discover -> no mcp-session-id + _meta.serverInfo present
-      const discoverRes = await fetch(server.baseUrl, {
-        method: "POST",
-        headers: modernHeaders({ ...authHeader, "mcp-method": "server/discover" }),
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "server/discover",
-          params: { _meta: modernMeta() },
-        }),
-      });
+      const discoverRes = await postDiscover(server.baseUrl, authHeader);
       expect(discoverRes.status).toBe(200);
       expect(discoverRes.headers.get("mcp-session-id")).toBeNull();
-      expect(discoverRes.headers.get("content-type")).toBe("text/event-stream");
       const discoverJson = (await readJsonRpcMessage(discoverRes)) as {
         result: { _meta?: Record<string, unknown> };
       };
@@ -305,6 +295,18 @@ describe("HTTP 2026-07-28 protocol integration", () => {
         body: "x".repeat(1_050_000),
       });
       expect(huge.status).toBe(413);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers a 2026-07-28 server/discover as an SSE stream", async () => {
+    const server = await startRealHttpHarness();
+    try {
+      const discover = await postDiscover(server.baseUrl, {});
+
+      expect(discover.status).toBe(200);
+      expect(discover.headers.get("content-type")).toBe("text/event-stream");
     } finally {
       await server.close();
     }
