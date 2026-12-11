@@ -21,22 +21,33 @@ secure_volume_root() {
   fi
 }
 
-refuse_volume_root_as_data_dir() {
-  data_dir=$MCP_DATA_DIR
-  while [ "${data_dir%/}" != "$data_dir" ]; do
-    data_dir=${data_dir%/}
-  done
-  if [ "$data_dir" = "$VOLUME_ROOT" ]; then
-    echo "better-unraid-mcp-entrypoint: MCP_DATA_DIR must be a directory inside $VOLUME_ROOT, for example $VOLUME_ROOT/server, not $VOLUME_ROOT itself" >&2
-    exit 1
-  fi
+refuse_data_dir() {
+  echo "better-unraid-mcp-entrypoint: MCP_DATA_DIR $1" >&2
+  exit 1
 }
 
+without_trailing_slashes() {
+  path=$1
+  while [ "${path%/}" != "$path" ]; do
+    path=${path%/}
+  done
+  printf '%s' "$path"
+}
+
+# A link, '.' or '..' in MCP_DATA_DIR, such as a link someone left at /data/server, would
+# make root give node whatever the path leads to, so only a plain path is accepted.
 give_data_dir_to_node() {
   mkdir -p "$MCP_DATA_DIR"
+  data_dir=$(realpath "$MCP_DATA_DIR")
+  if [ "$data_dir" != "$(without_trailing_slashes "$MCP_DATA_DIR")" ]; then
+    refuse_data_dir "must be a plain path without links, '.' or '..', but $MCP_DATA_DIR leads to $data_dir"
+  fi
+  if [ "$(stat -c '%d:%i' "$data_dir")" = "$(stat -c '%d:%i' "$VOLUME_ROOT")" ]; then
+    refuse_data_dir "must be a directory inside $VOLUME_ROOT, for example $VOLUME_ROOT/server, not $VOLUME_ROOT itself"
+  fi
   # Only this directory, never its contents or its parent: /data itself stays root-owned.
-  if [ "$(stat -c '%u:%g' "$MCP_DATA_DIR")" != "$(id -u node):$(id -g node)" ]; then
-    chown node:node "$MCP_DATA_DIR"
+  if [ "$(stat -c '%u:%g' "$data_dir")" != "$(id -u node):$(id -g node)" ]; then
+    chown -h node:node "$data_dir"
   fi
 }
 
@@ -52,7 +63,6 @@ fi
 secure_volume_root
 
 if [ -n "${MCP_DATA_DIR:-}" ]; then
-  refuse_volume_root_as_data_dir
   give_data_dir_to_node
 fi
 
