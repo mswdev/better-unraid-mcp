@@ -21,6 +21,7 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   SessionStore,
 } from "./http-sessions.js";
+import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
 
 /** Builds a fake IncomingMessage that yields `body` as a single chunk. */
 function fakeRequest(
@@ -1245,8 +1246,6 @@ const TEST_KEEP_ALIVE_MS = 1_000;
 const UNREF_PROBE_KEEP_ALIVE_MS = 4_321;
 const DEFAULT_KEEP_ALIVE_MS = 25_000;
 const SDK_SESSION_KEEP_ALIVE_MS = 15_000;
-const SLOW_TOOL_NAME = "slow_tool";
-const SLOW_TOOL_OUTPUT = "slow tool finished";
 
 const modernSlowToolCall = {
   jsonrpc: "2.0",
@@ -1270,30 +1269,7 @@ const legacySlowToolCall = {
   params: { name: SLOW_TOOL_NAME, arguments: {} },
 };
 
-function deferred() {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
-function slowToolServer() {
-  const started = deferred();
-  const release = deferred();
-  const build = () => {
-    const server = new McpServer({ name: "slow-server", version: "1.0.0" });
-    server.registerTool(SLOW_TOOL_NAME, { description: "Waits for the test." }, async () => {
-      started.resolve();
-      await release.promise;
-      return { content: [{ type: "text" as const, text: SLOW_TOOL_OUTPUT }] };
-    });
-    return server;
-  };
-  return { build, started, release };
-}
-
-type SlowToolServer = ReturnType<typeof slowToolServer>;
+type SlowToolServer = ReturnType<typeof createSlowToolServer>;
 type MemoryExchange = ReturnType<typeof memoryExchange>;
 
 function flushSocketWrites(): Promise<void> {
@@ -1367,7 +1343,7 @@ function recordCreatedIntervals(): CreatedInterval[] {
 
 async function probeSlowCallKeepAliveTimer(exchange: MemoryExchange) {
   const created = recordCreatedIntervals();
-  const slow = slowToolServer();
+  const slow = createSlowToolServer();
   const routed = routeRequest(exchange.request, exchange.response, {
     ...options,
     buildServer: slow.build,
@@ -1409,7 +1385,7 @@ describe("routeRequest slow tool calls", () => {
 
   it("streams a slow 2026-07-28 tools/call as SSE and writes nothing before the first keep-alive", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const exchange = modernSlowToolExchange();
 
     const observed = await observeSlowToolCall({
@@ -1431,31 +1407,24 @@ describe("routeRequest slow tool calls", () => {
 
   it("stops the keep-alive of a slow 2026-07-28 tools/call when the client disconnects", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const exchange = modernSlowToolExchange();
 
-    const routed = routeRequest(exchange.request, exchange.response, {
-      ...options,
-      buildServer: slow.build,
-      keepAliveMs: TEST_KEEP_ALIVE_MS,
+    const observed = await disconnectDuringSlowCall({
+      exchange,
+      slow,
+      routeOptions: { ...options, buildServer: slow.build, keepAliveMs: TEST_KEEP_ALIVE_MS },
+      keepAliveWaitMs: TEST_KEEP_ALIVE_MS,
     });
-    await slow.started.promise;
-    await advanceKeepAliveClock(TEST_KEEP_ALIVE_MS);
-    const timersBeforeDisconnect = vi.getTimerCount();
-    exchange.request.socket.destroy();
-    await routed;
-    const timersAfterDisconnect = vi.getTimerCount();
-    slow.release.resolve();
-    await flushSocketWrites();
 
-    expect(timersBeforeDisconnect).toBe(1);
-    expect(timersAfterDisconnect).toBe(0);
-    expect(exchange.raw()).not.toContain(SLOW_TOOL_OUTPUT);
+    expect(observed.timersBeforeDisconnect).toBe(1);
+    expect(observed.timersAfterDisconnect).toBe(0);
+    expect(observed.written).not.toContain(SLOW_TOOL_OUTPUT);
   });
 
   it("sends the first keep-alive of a slow 2026-07-28 tools/call at 25 seconds by default", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const exchange = modernSlowToolExchange();
 
     const routed = routeRequest(exchange.request, exchange.response, {
@@ -1476,7 +1445,7 @@ describe("routeRequest slow tool calls", () => {
 
   it("streams a slow 2025-era stateless tools/call as SSE with the same keep-alive", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const exchange = memoryExchange("POST", { body: legacySlowToolCall });
 
     const observed = await observeSlowToolCall({
@@ -1498,7 +1467,7 @@ describe("routeRequest slow tool calls", () => {
 
   it("flushes a slow session tools/call's SSE headers at once and keeps it alive every 15 seconds", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const sessionStore = new SessionStore({ buildServer: slow.build, logger: noopLogger });
     const sessionOptions = { ...options, sessionStore };
     const sessionId = await openSlowToolSession(sessionOptions);
@@ -1527,7 +1496,7 @@ describe("routeRequest slow tool calls", () => {
 
   it("stops the keep-alive of a slow 2025-era stateless tools/call when the client disconnects", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const exchange = memoryExchange("POST", { body: legacySlowToolCall });
 
     const observed = await disconnectDuringSlowCall({
@@ -1544,7 +1513,7 @@ describe("routeRequest slow tool calls", () => {
 
   it("stops the keep-alive of a slow session tools/call when the client disconnects", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const slow = slowToolServer();
+    const slow = createSlowToolServer();
     const sessionStore = new SessionStore({ buildServer: slow.build, logger: noopLogger });
     const sessionOptions = { ...options, sessionStore };
     const sessionId = await openSlowToolSession(sessionOptions);

@@ -1,6 +1,5 @@
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { describe, expect, it } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
@@ -13,6 +12,7 @@ import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact
 import { AuthFailureTracker } from "./auth-failures.js";
 import { startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
+import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
 
 const noopLogger = {
   info() {},
@@ -662,32 +662,7 @@ describe("HTTP 2026-07-28 protocol integration", () => {
 
 const CLIENT_KEEP_ALIVE_MS = 5;
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
-const SLOW_TOOL_NAME = "slow_tool";
-const SLOW_TOOL_OUTPUT = "slow tool finished";
 const KEEP_ALIVE_FRAME = ": keepalive";
-
-function deferred() {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
-function slowToolServer() {
-  const started = deferred();
-  const release = deferred();
-  const build = () => {
-    const server = new McpServer({ name: "slow-server", version: "1.0.0" });
-    server.registerTool(SLOW_TOOL_NAME, { description: "Waits for the test." }, async () => {
-      started.resolve();
-      await release.promise;
-      return { content: [{ type: "text" as const, text: SLOW_TOOL_OUTPUT }] };
-    });
-    return server;
-  };
-  return { build, started, release };
-}
 
 type ResponseWrite = (chunk: string | Uint8Array, ...rest: unknown[]) => boolean;
 
@@ -711,7 +686,7 @@ function keepAliveWatch() {
 }
 
 async function startSlowToolHarness() {
-  const slow = slowToolServer();
+  const slow = createSlowToolServer();
   const watch = keepAliveWatch();
   let nodeServer: HttpServer | undefined;
   const handle = await startHttp(
