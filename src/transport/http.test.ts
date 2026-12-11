@@ -1177,4 +1177,29 @@ describe("startHttp failed-authentication sweeper", () => {
 
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("runs and clears both sweepers when sessions and a bearer token are set", async () => {
+    vi.useFakeTimers();
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const sessionStore = new SessionStore({ buildServer: failingBuildServer, logger: noopLogger });
+    const { factory } = fakeHttpServer("listening");
+
+    const handle = await startHttp({ ...limited, sessionStore }, factory);
+    const timersWhileRunning = vi.getTimerCount();
+    await handle.close();
+
+    expect(timersWhileRunning).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears both sweepers when bind fails with sessions and a bearer token set", async () => {
+    vi.useFakeTimers();
+    const { limited } = limitedOptions({ nowMs: 0 });
+    const sessionStore = new SessionStore({ buildServer: failingBuildServer, logger: noopLogger });
+    const { factory } = fakeHttpServer(new Error("EADDRINUSE"));
+
+    await expect(startHttp({ ...limited, sessionStore }, factory)).rejects.toThrow("EADDRINUSE");
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
