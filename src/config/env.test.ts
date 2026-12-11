@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { isAllowedHost } from "../transport/host-guard.js";
 import { loadEnv } from "./env.js";
 
 const valid = {
@@ -346,7 +345,6 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     const env = loadEnv({ ...valid, MCP_PUBLIC_URL: "https://mcp.example.com/mcp" });
 
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toBeUndefined();
-    expect(isAllowedHost("192.168.1.10:3000", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
   });
 
   it("appends the public host to a configured allow-list", () => {
@@ -357,8 +355,6 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     });
 
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
-    expect(isAllowedHost("mcp.example.com", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
-    expect(isAllowedHost("evil.example", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(false);
   });
 
   it("appends the bare host when the URL spells out the default port", () => {
@@ -369,7 +365,6 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     });
 
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com"]);
-    expect(isAllowedHost("mcp.example.com", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
   });
 
   it("appends host and port when the URL uses a non-default port", () => {
@@ -380,8 +375,6 @@ describe("loadEnv MCP_PUBLIC_URL and the Host allow-list", () => {
     });
 
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["localhost", "mcp.example.com:8443"]);
-    expect(isAllowedHost("mcp.example.com:8443", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(true);
-    expect(isAllowedHost("mcp.example.com:9999", env.MCP_HTTP_ALLOWED_HOSTS)).toBe(false);
   });
 
   it("does not append the public host when the list already holds it in another case", () => {

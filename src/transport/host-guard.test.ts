@@ -19,6 +19,18 @@ describe("isAllowedHost", () => {
     expect(isAllowedHost("evil.example:3000", ["localhost", "[::1]"])).toBe(false);
   });
 
+  it("matches a bare entry whether or not the Host header carries a port", () => {
+    const allowedHosts = ["localhost", "mcp.example.com"];
+
+    const withoutPort = isAllowedHost("mcp.example.com", allowedHosts);
+    const withPort = isAllowedHost("mcp.example.com:8443", allowedHosts);
+    const foreign = isAllowedHost("evil.example:8443", allowedHosts);
+
+    expect(withoutPort).toBe(true);
+    expect(withPort).toBe(true);
+    expect(foreign).toBe(false);
+  });
+
   it("rejects userinfo, path, query, fragment, and whitespace smuggling in Host header", () => {
     expect(isAllowedHost("evil.com@localhost:3000", ["localhost"])).toBe(false);
     expect(isAllowedHost("localhost/evil", ["localhost"])).toBe(false);
