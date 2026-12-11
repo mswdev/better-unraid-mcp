@@ -156,7 +156,7 @@ async function startHttpTransport(deps: AppDependencies): Promise<void> {
     host: env.MCP_HTTP_HOST,
     allowedHosts: env.MCP_HTTP_ALLOWED_HOSTS,
     bearerToken: env.MCP_HTTP_BEARER_TOKEN,
-    authFailures: new AuthFailureTracker({ logger, now: Date.now }),
+    authFailures: new AuthFailureTracker({ logger, now: () => performance.now() }),
     sessionStore: buildSessionStore(deps),
     liveHub,
     logger,
