@@ -22,8 +22,8 @@ export interface AuthFailure {
 }
 
 export type AuthFailureVerdict =
-  | { throttled: false }
-  | { throttled: true; retryAfterSeconds: number };
+  | { isThrottled: false }
+  | { isThrottled: true; retryAfterSeconds: number };
 
 export interface AuthFailureTrackerOptions {
   logger: Logger;
@@ -38,7 +38,7 @@ interface FailureWindow {
   throttled: number;
 }
 
-const NOT_THROTTLED: AuthFailureVerdict = { throttled: false };
+const NOT_THROTTLED: AuthFailureVerdict = { isThrottled: false };
 
 export function describeAuthFailure(request: IncomingMessage, kind: AuthFailureKind): AuthFailure {
   const forwardedFor = request.headers?.["x-forwarded-for"];
@@ -49,7 +49,7 @@ export function describeAuthFailure(request: IncomingMessage, kind: AuthFailureK
   };
 }
 
-function startedEarlier(first: FailureWindow, second: FailureWindow): FailureWindow {
+function pickEarlierStarted(first: FailureWindow, second: FailureWindow): FailureWindow {
   return second.startedAt < first.startedAt ? second : first;
 }
 
@@ -59,7 +59,7 @@ export class AuthFailureTracker {
   constructor(private readonly options: AuthFailureTrackerOptions) {}
 
   record(failure: AuthFailure): AuthFailureVerdict {
-    const window = this.currentWindowFor(failure);
+    const window = this.getCurrentWindowFor(failure);
     if (failure.kind === "missing") {
       window.missing += 1;
       return NOT_THROTTLED;
@@ -69,7 +69,7 @@ export class AuthFailureTracker {
       return NOT_THROTTLED;
     }
     window.throttled += 1;
-    return { throttled: true, retryAfterSeconds: this.secondsLeftIn(window) };
+    return { isThrottled: true, retryAfterSeconds: this.countSecondsLeftIn(window) };
   }
 
   sweep(): void {
@@ -80,7 +80,7 @@ export class AuthFailureTracker {
     }
   }
 
-  private currentWindowFor(failure: AuthFailure): FailureWindow {
+  private getCurrentWindowFor(failure: AuthFailure): FailureWindow {
     const existing = this.windows.get(failure.source);
     if (existing && !this.hasEnded(existing)) {
       return existing;
@@ -93,7 +93,7 @@ export class AuthFailureTracker {
 
   private open(failure: AuthFailure): FailureWindow {
     if (this.windows.size >= MAX_TRACKED_SOURCES) {
-      this.close(this.earliestStartedWindow());
+      this.close(this.findEarliestStartedWindow());
     }
     const window: FailureWindow = {
       source: failure.source,
@@ -136,15 +136,15 @@ export class AuthFailureTracker {
     );
   }
 
-  private earliestStartedWindow(): FailureWindow {
-    return [...this.windows.values()].reduce(startedEarlier);
+  private findEarliestStartedWindow(): FailureWindow {
+    return [...this.windows.values()].reduce(pickEarlierStarted);
   }
 
   private hasEnded(window: FailureWindow): boolean {
     return this.options.now() - window.startedAt >= AUTH_FAILURE_WINDOW_MS;
   }
 
-  private secondsLeftIn(window: FailureWindow): number {
+  private countSecondsLeftIn(window: FailureWindow): number {
     const remainingMs = window.startedAt + AUTH_FAILURE_WINDOW_MS - this.options.now();
     return Math.max(MIN_RETRY_AFTER_SECONDS, Math.ceil(remainingMs / MS_PER_SECOND));
   }

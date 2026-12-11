@@ -75,7 +75,7 @@ describe("AuthFailureTracker record", () => {
     );
 
     expect(MAX_INVALID_CREDENTIALS_PER_WINDOW).toBe(10);
-    expect(verdicts).toEqual(Array(10).fill({ throttled: false }));
+    expect(verdicts).toEqual(Array(10).fill({ isThrottled: false }));
   });
 
   it("throttles the eleventh invalid credential until the window ends", () => {
@@ -86,7 +86,7 @@ describe("AuthFailureTracker record", () => {
     clock.nowMs = 1;
     const verdict = tracker.record(failure("invalid"));
 
-    expect(verdict).toEqual({ throttled: true, retryAfterSeconds: 60 });
+    expect(verdict).toEqual({ isThrottled: true, retryAfterSeconds: 60 });
   });
 
   it("rounds Retry-After up to whole seconds", () => {
@@ -97,7 +97,7 @@ describe("AuthFailureTracker record", () => {
     clock.nowMs = 30_900;
     const verdict = tracker.record(failure("invalid"));
 
-    expect(verdict).toEqual({ throttled: true, retryAfterSeconds: 30 });
+    expect(verdict).toEqual({ isThrottled: true, retryAfterSeconds: 30 });
   });
 
   it("asks for at least one second just before the window ends", () => {
@@ -108,7 +108,7 @@ describe("AuthFailureTracker record", () => {
     clock.nowMs = AUTH_FAILURE_WINDOW_MS - 1;
     const verdict = tracker.record(failure("invalid"));
 
-    expect(verdict).toEqual({ throttled: true, retryAfterSeconds: 1 });
+    expect(verdict).toEqual({ isThrottled: true, retryAfterSeconds: 1 });
   });
 
   it("still asks for one second when the clock reaches the window end while answering", () => {
@@ -125,7 +125,7 @@ describe("AuthFailureTracker record", () => {
     clock.tickMs = 1;
     const verdict = tracker.record(failure("invalid"));
 
-    expect(verdict).toEqual({ throttled: true, retryAfterSeconds: 1 });
+    expect(verdict).toEqual({ isThrottled: true, retryAfterSeconds: 1 });
   });
 
   it("starts a fresh window once sixty seconds have passed", () => {
@@ -141,8 +141,8 @@ describe("AuthFailureTracker record", () => {
     );
 
     expect(AUTH_FAILURE_WINDOW_MS).toBe(60_000);
-    expect(verdicts.slice(0, 10)).toEqual(Array(10).fill({ throttled: false }));
-    expect(verdicts[10]).toEqual({ throttled: true, retryAfterSeconds: 60 });
+    expect(verdicts.slice(0, 10)).toEqual(Array(10).fill({ isThrottled: false }));
+    expect(verdicts[10]).toEqual({ isThrottled: true, retryAfterSeconds: 60 });
   });
 
   it("never throttles a missing credential, even from a throttled source", () => {
@@ -151,7 +151,7 @@ describe("AuthFailureTracker record", () => {
 
     const verdicts = recordRepeatedly(tracker, failure("missing"), 3);
 
-    expect(verdicts).toEqual(Array(3).fill({ throttled: false }));
+    expect(verdicts).toEqual(Array(3).fill({ isThrottled: false }));
   });
 
   it("does not count missing credentials toward the limit", () => {
@@ -164,8 +164,8 @@ describe("AuthFailureTracker record", () => {
       MAX_INVALID_CREDENTIALS_PER_WINDOW + 1,
     );
 
-    expect(verdicts.slice(0, 10)).toEqual(Array(10).fill({ throttled: false }));
-    expect(verdicts[10]).toEqual({ throttled: true, retryAfterSeconds: 60 });
+    expect(verdicts.slice(0, 10)).toEqual(Array(10).fill({ isThrottled: false }));
+    expect(verdicts[10]).toEqual({ isThrottled: true, retryAfterSeconds: 60 });
   });
 
   it("counts each source on its own", () => {
@@ -175,8 +175,8 @@ describe("AuthFailureTracker record", () => {
     const otherVerdict = tracker.record(failure("invalid", OTHER_SOURCE));
     const sameVerdict = tracker.record(failure("invalid"));
 
-    expect(otherVerdict).toEqual({ throttled: false });
-    expect(sameVerdict).toEqual({ throttled: true, retryAfterSeconds: 60 });
+    expect(otherVerdict).toEqual({ isThrottled: false });
+    expect(sameVerdict).toEqual({ isThrottled: true, retryAfterSeconds: 60 });
   });
 });
 

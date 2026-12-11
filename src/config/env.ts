@@ -177,7 +177,7 @@ function hasValue(value: string | undefined): value is string {
   return value !== undefined && value.trim().length > 0;
 }
 
-function withoutBlankValues(source: Record<string, string | undefined>): Record<string, string> {
+function omitBlankValues(source: Record<string, string | undefined>): Record<string, string> {
   const present: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
     if (hasValue(value)) {
@@ -191,7 +191,7 @@ function isSameHost(first: string, second: string): boolean {
   return first.toLowerCase() === second.toLowerCase();
 }
 
-function withPublicHostAllowed(env: Env): Env {
+function allowPublicHost(env: Env): Env {
   const allowedHosts = env.MCP_HTTP_ALLOWED_HOSTS;
   if (env.MCP_PUBLIC_URL === undefined || allowedHosts === undefined) {
     return env;
@@ -212,9 +212,9 @@ function withPublicHostAllowed(env: Env): Env {
  * @throws Error when any field is missing or invalid.
  */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
-  const parsed = EnvSchema.safeParse(withoutBlankValues(source));
+  const parsed = EnvSchema.safeParse(omitBlankValues(source));
   if (parsed.success) {
-    return withPublicHostAllowed(parsed.data);
+    return allowPublicHost(parsed.data);
   }
   const issues = parsed.error.issues
     .map((issue) => `${issue.path.join(".")}: ${issue.message}`)

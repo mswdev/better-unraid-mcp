@@ -93,7 +93,7 @@ const dispatcherCache = new WeakMap<HttpTransportOptions, HttpDispatcher>();
 /** Thrown when a request body exceeds the configured size limit. */
 export class PayloadTooLargeError extends Error {}
 
-function servedMcpMethods(options: HttpTransportOptions): readonly string[] {
+function getServedMcpMethods(options: HttpTransportOptions): readonly string[] {
   return options.sessionStore ? SESSION_MCP_METHODS : STATELESS_MCP_METHODS;
 }
 
@@ -171,7 +171,7 @@ function rejectUnauthenticated(
   failure: { kind: AuthFailureKind; authFailures: AuthFailureTracker },
 ): void {
   const verdict = failure.authFailures.record(describeAuthFailure(request, failure.kind));
-  if (verdict.throttled) {
+  if (verdict.isThrottled) {
     writeTooManyAuthFailures(response, verdict.retryAfterSeconds);
     return;
   }
@@ -321,7 +321,7 @@ async function routeMcpRequest(
   response: ServerResponse,
   options: HttpTransportOptions,
 ): Promise<void> {
-  const servedMethods = servedMcpMethods(options);
+  const servedMethods = getServedMcpMethods(options);
   if (!servedMethods.includes(request.method ?? "")) {
     writeMethodNotAllowed(response, servedMethods);
     return;

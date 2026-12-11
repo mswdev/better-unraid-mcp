@@ -166,26 +166,29 @@ describe("routeRequest", () => {
   });
 
   it.each([
-    { mode: "without sessions", method: "GET", sessions: false },
-    { mode: "with sessions", method: "PUT", sessions: true },
-  ])("returns 405 before the Host check and authentication $mode", async ({ method, sessions }) => {
-    const { response, calls } = fakeResponse();
-    const request = Object.assign(fakeRequest(method, "/mcp"), {
-      headers: { host: "evil.example" },
-    }) as IncomingMessage;
-    const sessionStore = sessions
-      ? new SessionStore({ buildServer: failingBuildServer, logger: noopLogger })
-      : undefined;
+    { mode: "without sessions", method: "GET", hasSessions: false },
+    { mode: "with sessions", method: "PUT", hasSessions: true },
+  ])(
+    "returns 405 before the Host check and authentication $mode",
+    async ({ method, hasSessions }) => {
+      const { response, calls } = fakeResponse();
+      const request = Object.assign(fakeRequest(method, "/mcp"), {
+        headers: { host: "evil.example" },
+      }) as IncomingMessage;
+      const sessionStore = hasSessions
+        ? new SessionStore({ buildServer: failingBuildServer, logger: noopLogger })
+        : undefined;
 
-    await routeRequest(request, response, {
-      ...options,
-      allowedHosts: ["localhost"],
-      bearerToken: "expected-token",
-      sessionStore,
-    });
+      await routeRequest(request, response, {
+        ...options,
+        allowedHosts: ["localhost"],
+        bearerToken: "expected-token",
+        sessionStore,
+      });
 
-    expect(calls.status).toBe(405);
-  });
+      expect(calls.status).toBe(405);
+    },
+  );
 
   it("returns 400 on a malformed JSON body without throwing", async () => {
     const { response, calls } = fakeResponse();
