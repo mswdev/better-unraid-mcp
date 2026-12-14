@@ -1,5 +1,5 @@
 import { type ClientOptions, createClient } from "graphql-ws";
-import { webSocketClassFor } from "./self-signed-websocket.js";
+import { selectWebSocketClass } from "./select-web-socket-class.js";
 
 /** Bounded reconnect budget; graphql-ws backs off between attempts. */
 export const RETRY_ATTEMPTS = 10;
@@ -112,7 +112,7 @@ function realClient(
   const client = createGraphqlWsClient({
     url: toWsUrl(options.endpoint),
     connectionParams: { "x-api-key": options.apiKey },
-    webSocketImpl: webSocketClassFor(options.allowSelfSigned),
+    webSocketImpl: selectWebSocketClass(options.allowSelfSigned),
     lazy: true,
     retryAttempts: RETRY_ATTEMPTS,
     shouldRetry: () => true,

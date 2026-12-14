@@ -6,7 +6,7 @@ import {
   LiveSnapshotStore,
   mergeDockerStatsSample,
 } from "./live-store.js";
-import { SelfSignedWebSocket } from "./self-signed-websocket.js";
+import { SelfSignedWebSocket } from "./SelfSignedWebSocket.js";
 import {
   type CreateClientLike,
   type GraphqlWsClientFactory,
