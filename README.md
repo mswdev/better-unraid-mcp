@@ -301,9 +301,9 @@ The **Appdata** folder is `/data` inside the container. On every start, the cont
 
 ## Connect from cloud clients
 
-A cloud client, such as a custom connector in Claude, connects to the server from its vendor's servers, not from your computer, even when you type in its desktop or mobile app. Anthropic says that for every Claude client, including claude.ai, Claude Desktop, Cowork and the mobile apps, Claude reaches a custom connector "from Anthropic's cloud infrastructure, rather than from your local device". The LAN address `http://SERVER-IP:3737/mcp` is out of its reach, so the server first needs a public HTTPS address.
+A cloud client, such as a custom connector in Claude, connects to the server from its vendor's servers, not from your computer, even when you type in its desktop or mobile app. Anthropic's [help article on custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) says that for every Claude client, including claude.ai, Claude Desktop, Cowork and the mobile apps, Claude reaches a custom connector "from Anthropic's cloud infrastructure, rather than from your local device". The LAN address `http://SERVER-IP:3737/mcp` is out of its reach, so the server first needs a public HTTPS address.
 
-Anthropic's [connector](https://claude.com/docs/connectors/custom/add-unlisted.md) and [troubleshooting](https://claude.com/docs/connectors/building/troubleshooting.md) pages set these rules for that address:
+That help article, Anthropic's [connector guide](https://claude.com/docs/connectors/custom/add-unlisted) and its [troubleshooting page](https://claude.com/docs/connectors/building/troubleshooting) set these rules for that address:
 
 - **HTTPS on port 443, reachable from the public internet.** Claude can't connect to a URL that names another port, such as `https://example.com:8443/mcp`.
 - **A host name with a public IPv4 address.** It needs an `A` record in public DNS, because connectors are IPv4-only.
@@ -321,7 +321,7 @@ Pick a route. Each one ends with the [two checks](#2-check-the-public-address) i
 
 #### The Public URL field
 
-Every route ends by entering the public address in the template's **Public URL** field: on the **Docker** tab, click the container's icon, choose **Edit**, fill in the field and click **Apply**. Enter the address exactly as you will give it to Claude, with `/mcp` straight after the host name and no port, such as `https://mcp.example.com/mcp`. The server accepts a port, but Claude connects only on 443. In this release the server does two things with the address:
+Every route has a step that enters the public address in the template's **Public URL** field: on the **Docker** tab, click the container's icon, choose **Edit**, fill in the field and click **Apply**. Enter the address exactly as you will give it to Claude, with `/mcp` straight after the host name and no port, such as `https://mcp.example.com/mcp`. The server accepts a port, but Claude connects only on 443. In this release the server does two things with the address:
 
 - **It checks it at start-up.** The address must start with `https://`, have `/mcp` straight after the host name (a trailing slash is accepted), and have no user name, password, query string or fragment. Anything else stops the container, so it then doesn't answer on your LAN either. Check that the container is running after **Apply**.
 - **It adds the host name to Allowed host names.** When **Allowed host names** (under **Show more settings**) is set, the server accepts the Public URL's host name as well. When that field is empty, the server accepts any host name, and Public URL changes nothing.
@@ -334,7 +334,7 @@ You need a domain whose DNS you manage, a public IPv4 address on your router, an
 
 1. In your domain's DNS, point a host name such as `mcp.example.com` at your public IPv4 address. On your router, forward TCP port 443 to the proxy.
 2. Give the proxy a TLS certificate for that name.
-3. Make the proxy forward that name to the server's LAN address and MCP port, `http://SERVER-IP:3737`, never `localhost`, with these settings:
+3. Make the proxy forward that name to the server's LAN address and MCP port, `http://SERVER-IP:3737` (if the proxy runs in a container, `localhost` would mean that container, not the server), with these settings:
    - **Pass the `Host` header through unchanged.** The server checks it only when **Allowed host names** is set, and then refuses a name that isn't on that list with `403` and `Invalid Host header`.
    - **Don't buffer responses**, so each keep-alive reaches the client when the server sends it.
    - **Allow long-lived responses.** A tool call can run for minutes. If the proxy limits how long it waits for a response to begin, or for its next part, keep that limit above 25 seconds, and don't cap how long a response may last.
@@ -367,7 +367,7 @@ If a firewall, WAF or bot protection in front of the server answers Claude with 
 
 #### Cloudflare Tunnel
 
-You need a Cloudflare account and a domain on Cloudflare. The connector, `cloudflared`, runs in a container on your server and opens outbound connections to Cloudflare, so you forward no ports on your router. These steps follow Cloudflare's [Get started](https://developers.cloudflare.com/tunnel/get-started/) page:
+You need a Cloudflare account and a domain on Cloudflare. The connector, `cloudflared`, runs in a container on your server and opens outbound connections to Cloudflare, so you forward no ports on your router. The Cloudflare steps follow Cloudflare's [Get started](https://developers.cloudflare.com/tunnel/get-started/) page. Step 3 runs Cloudflare's Docker command, `cloudflared tunnel --no-autoupdate run`, with the token in `TUNNEL_TOKEN`, the environment variable Cloudflare lists for `--token`.
 
 1. In the Cloudflare dashboard, go to **Networking > Tunnels** and select **Create Tunnel**. Enter a name, such as `unraid-mcp`, and select **Create Tunnel**.
 2. Copy the tunnel token, the long string starting with `eyJ` that Cloudflare shows in the commands under **Install and Run** when you create the tunnel. You can copy it again later from the **Tunnel token** card on the tunnel's **Overview** tab. Cloudflare says anyone with the token can run the tunnel, so treat it like a password.
@@ -422,7 +422,7 @@ If the second check answers `403` with `Invalid Host header`, **Allowed host nam
 
 ### 3. Add it to Claude as a custom connector
 
-These are Anthropic's steps from [Add a connector that isn't in the directory](https://claude.com/docs/connectors/custom/add-unlisted.md), for a Free, Pro, Max or Ultra plan, on claude.ai or in Claude Desktop:
+These are Anthropic's steps from its [connector guide](https://claude.com/docs/connectors/custom/add-unlisted) and [help article](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), for a Free, Pro, Max or Ultra plan, on claude.ai or in Claude Desktop:
 
 1. Go to **Customize > Connectors**.
 2. Select **Add**, then **Add custom connector**.
@@ -440,7 +440,7 @@ To use it in a conversation, click **+** in the chat and turn the connector on u
 
 #### If Claude can't connect
 
-Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/troubleshooting.md) lists these causes, among others:
+Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/troubleshooting) lists these causes, among others:
 
 - **"Couldn't reach the MCP server", with nothing in your proxy's or the server's logs**: the host name resolves to a private or carrier-grade NAT address, has no public `A` record, or resolves differently outside your network. Check it with a public DNS lookup.
 - **`403` or `429` from something in front of the server**: allow Anthropic's outbound addresses, as described at the end of [the reverse proxy route](#a-reverse-proxy-with-your-own-domain).
@@ -449,8 +449,8 @@ Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/t
 ### What to expect in Claude
 
 - **Limits.** For claude.ai and Desktop, Anthropic lists a maximum tool result size of "\~150,000 characters" and a tool call timeout of "240 seconds per tool call". `user_script_run` lets a script run for up to 300 seconds, and `flash_backup` gives its archive step up to 15 minutes, so a long script or a large backup can take longer than Claude waits.
-- **Confirmation prompts.** Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own by sending `confirm: true`. With the template's settings, you see a prompt only when the assistant hasn't confirmed and the client uses protocol revision 2026-07-28 and says it can show one; the server then asks you through the client instead of refusing. On an older revision, with **Stateful sessions** left at `false` as in the template, the tool refuses and tells the assistant to call again with `confirm: true`, which it can do without asking you. Anthropic says not to rely on these forms in Claude before 2026-07-28, and that Claude can't always show one. When this was checked on 2026-12-10, Claude used 2026-07-28.
-- **Live resources.** Anthropic lists resource subscriptions as not supported yet, so Claude doesn't receive the updates the live resources push.
+- **Confirmation prompts.** Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own by sending `confirm: true`. With the template's settings, you see a prompt only when the assistant hasn't confirmed and the client uses protocol revision 2026-07-28 and says it can show one; the server then asks you through the client instead of refusing. On an older revision, with **Stateful sessions** left at `false` as in the template, the tool refuses and tells the assistant to call again with `confirm: true`, which it can do without asking you. Anthropic's [elicitation page](https://claude.com/docs/connectors/building/elicitation) says Claude asks the server which revisions it supports, and this server lists 2026-07-28, but also that some Claude connections use the older handshake without asking. It says not to rely on these forms in Claude before 2026-07-28, and that Claude can't always show one.
+- **Live resources.** Anthropic lists resource subscriptions among the features Claude doesn't support yet, and the live resources send their updates through subscriptions.
 
 ### ChatGPT and the Gemini app
 
