@@ -254,8 +254,6 @@ For **Unraid API URL**, check **Use SSL/TLS** under **Settings > Management Acce
 
 Use your server's LAN address, never `localhost` or `127.0.0.1`: inside the container, those mean the container itself, not your Unraid server. If you changed the **HTTP port** or **HTTPS port** on that page, add it the way **Local access URLs** shows it, for example `https://192.168.1.10:8443/graphql`.
 
-With **Yes**, the live resources (`unraid://live/*` and `unraid://logs/{path}`) and **Metrics history** can't connect: their WebSocket connection to the API checks the certificate even with **Allow self-signed certificate** set to `true`, and refuses the self-signed one.
-
 ### 5. Check that it works
 
 If the container stops right after **Apply**, click its icon on the **Docker** tab and choose **Logs**. The error at the end of the log names the variable to fix; for example, `MCP_HTTP_BEARER_TOKEN` is the **Bearer token** field.
