@@ -45,7 +45,7 @@ The 67 tools cover most of what you would normally do over SSH or in the WebGUI:
 
 The tools are deliberately paranoid. A destructive tool refuses to run unless the request includes `confirm: true`, so a stray sentence in a chat can't stop your array. The operations that can really hurt (stopping the array, hard-killing a VM, rebooting the host) also need `acknowledge_risk: true`. If your client supports MCP elicitation, you get an interactive confirmation prompt instead. Every read works with a viewer-level API key, and `MCP_READ_ONLY=true` takes every state-changing tool out of the listing.
 
-You can run it in one of two places. On your own computer, it starts with a single `npx` command and talks to Unraid's built-in GraphQL API with one API key, so you don't install anything on the Unraid server. Or [run it on your Unraid server](#run-it-on-your-unraid-server) as a container, so it stays on and MCP clients on other computers can reach it over HTTP.
+You can run it in one of two places. On your own computer, it starts with a single `npx` command and talks to Unraid's built-in GraphQL API with one API key, so you don't install anything on the Unraid server. Or [run it on your Unraid server](#run-it-on-your-unraid-server) as a container, which Unraid can start each time the array starts, and MCP clients on other computers can reach it over HTTP.
 
 ## Quick start
 
@@ -184,7 +184,7 @@ Ask your client:
 
 ## Run it on your Unraid server
 
-Instead of starting the server on your own computer with `npx`, you can run it as a container on the Unraid server (7.2 or newer). It then stays on and listens on your LAN at `http://SERVER-IP:3737/mcp`, where `SERVER-IP` is your server's LAN IP address, and MCP clients on your other computers connect to it with a bearer token. It has no web page of its own. Before you make it reachable from the internet, read [Security](#security).
+Instead of starting the server on your own computer with `npx`, you can run it as a container on the Unraid server (7.2 or newer). With **Autostart** on, Unraid starts it each time the array starts. It listens on your LAN at `http://SERVER-IP:3737/mcp`, where `SERVER-IP` is your server's LAN IP address, and MCP clients on your other computers connect to it with a bearer token. It has no web page of its own. Before you make it reachable from the internet, read [Security](#security).
 
 ### 1. Create an API key for the container
 
@@ -223,6 +223,8 @@ It prints 64 random characters. Copy them for the **Bearer token** field and for
 2. Open the **Docker** tab and click **Add Container** below the list of containers.
 3. In the **Template** list, pick **Better-Unraid-MCP** under **[ User templates ]**.
 4. Fill in the fields as described in [step 4](#4-fill-in-the-template) and click **Apply**.
+
+**Then turn on Autostart.** Whichever way you added it, open the **Docker** tab and make sure the **Autostart** switch for Better-Unraid-MCP is **On**. Unraid starts the containers that have it on each time the array starts. With it off, the container stays stopped after the array or the server restarts until you start it yourself.
 
 ### 4. Fill in the template
 
@@ -764,7 +766,7 @@ Unraid 7.2 or newer, where the GraphQL API is built into the OS. Three Docker to
 
 ### Do I have to install anything on my Unraid server?
 
-Not if you run it on your own computer: `npx` starts the MCP server there, and it reaches Unraid over the network with an API key. If you want it always on and reachable from your other computers, or from cloud clients once HTTPS is in front of it, install the container on the Unraid server instead; see [Run it on your Unraid server](#run-it-on-your-unraid-server). The same Docker image also runs on any other Docker host; see [Docker](#docker-http-transport).
+Not if you run it on your own computer: `npx` starts the MCP server there, and it reaches Unraid over the network with an API key. If you want it running on the server itself, started with the array, and reachable from your other computers, or from cloud clients once HTTPS is in front of it, install the container on the Unraid server instead and turn on its **Autostart**; see [Run it on your Unraid server](#run-it-on-your-unraid-server). The same Docker image also runs on any other Docker host; see [Docker](#docker-http-transport).
 
 ### Which AI clients does it work with?
 
