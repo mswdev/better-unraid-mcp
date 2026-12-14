@@ -76,7 +76,7 @@ claude mcp add better-unraid \
   -- npx -y better-unraid-mcp@latest
 ```
 
-To connect to a server on Unraid:
+To connect to a server on Unraid instead:
 
 ```bash
 claude mcp add --transport http better-unraid https://mcp.example.com/mcp \
@@ -184,6 +184,114 @@ To connect to a server on Unraid, use this entry instead:
   }
 }
 ```
+
+</details>
+
+<details>
+<summary><strong>Antigravity</strong></summary>
+
+The Antigravity App, CLI and IDE keep their servers in `mcp_config.json`. In the CLI, `agy mcp add` writes it for you. In the App, click **Customizations** in the sidebar, then **Installed**, and click **Copy Config File Path** in the header of the **MCP Servers** section to find the file. In the IDE, click **…** at the top of the agent side panel, select **MCP Servers**, then click **Manage MCP Servers** and **View raw config**.
+
+To start the server on your computer:
+
+```bash
+agy mcp add -e UNRAID_API_URL=https://tower.local/graphql -e UNRAID_API_KEY=your-api-key \
+  better-unraid -- npx -y better-unraid-mcp@latest
+```
+
+Or add an entry to the `mcpServers` object in `mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "better-unraid": {
+      "command": "npx",
+      "args": ["-y", "better-unraid-mcp@latest"],
+      "env": {
+        "UNRAID_API_URL": "https://tower.local/graphql",
+        "UNRAID_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+To connect to a server on Unraid instead:
+
+```bash
+agy mcp add --type http -H "Authorization: Bearer your-bearer-token" \
+  better-unraid https://mcp.example.com/mcp
+```
+
+Or use this entry in `mcp_config.json` instead:
+
+```json
+{
+  "mcpServers": {
+    "better-unraid": {
+      "serverUrl": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer your-bearer-token"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Grok Build</strong></summary>
+
+Grok Build's Agents Window and its terminal UI, `grok`, both read `~/.cursor/mcp.json`. Create the file if it doesn't exist.
+
+To start the server on your computer, add an entry to the `mcpServers` object in `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "better-unraid": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "better-unraid-mcp@latest"],
+      "env": {
+        "UNRAID_API_URL": "https://tower.local/graphql",
+        "UNRAID_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+To connect to a server on Unraid, use this entry instead:
+
+```json
+{
+  "mcpServers": {
+    "better-unraid": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer your-bearer-token"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Grok Bot</strong></summary>
+
+Grok Bot calls connectors from SpaceXSI servers, not from your computer, and runs commands on its own cloud computer. So it has no entry that starts the server on your computer, and it connects to the server's public HTTPS address from [Connect from cloud clients](#connect-from-cloud-clients).
+
+To connect to a server on Unraid, in the Grok Bot desktop app:
+
+1. Open **Connect apps** from the sidebar and choose **Add a custom connector** at the bottom.
+2. Enter a **Name**, such as `Better Unraid`, and pick the **Type** **Remote HTTPS**.
+3. In **Server URL**, enter the public address, such as `https://mcp.example.com/mcp`.
+4. Under **HTTP headers**, add the header `Authorization` with the value `Bearer ` followed by your token.
+5. Choose **Add plugin**.
 
 </details>
 
