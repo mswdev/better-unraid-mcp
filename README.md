@@ -452,6 +452,10 @@ Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/t
 - **Confirmation prompts.** Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own by sending `confirm: true`. With the template's settings, you see a prompt only when the assistant hasn't confirmed and the client uses protocol revision 2026-07-28 and says it can show one; the server then asks you through the client instead of refusing. On an older revision, with **Stateful sessions** left at `false` as in the template, the tool refuses and tells the assistant to call again with `confirm: true`, which it can do without asking you. Anthropic says not to rely on these forms in Claude before 2026-07-28, and that Claude can't always show one. When this was checked on 2026-12-10, Claude used 2026-07-28.
 - **Live resources.** Anthropic lists resource subscriptions as not supported yet, so Claude doesn't receive the updates the live resources push.
 
+### ChatGPT and the Gemini app
+
+ChatGPT's custom MCP servers and the Gemini app's custom apps also take a server URL, but the only sign-in their documentation describes is OAuth, which this release doesn't offer. OpenAI's [guide](https://developers.openai.com/api/docs/guides/custom-mcp-server) lists three authentication options, OAuth, No authentication, and OAuth or no authentication, and its [authentication page](https://developers.openai.com/plugins/build/auth) says ChatGPT can't "present custom API keys". Google's [help page](https://support.google.com/gemini/answer/17209137) describes connecting through Dynamic Client Registration, or with credentials you enter under **Advanced features**. Neither documents a way to send this server's bearer token, so neither can connect to it yet. Don't work around that by turning authentication off: never run the server without its bearer token where the internet can reach it (see [Security](#security)).
+
 ## Tools
 
 Read-only tools never change anything. Destructive tools always require `confirm: true`; without it they refuse and leave your server alone.
@@ -826,7 +830,7 @@ The limit is keyed on the address that connects to the server, so behind a rever
 `GET /healthz` answers 200 with `{"status":"ok"}`, and `HEAD /healthz` sends the same headers with no body, for health checks. It needs no token, skips the `Host` allow-list, makes no call to Unraid, and logs nothing per request; other methods get 405. A 200 shows that the HTTP listener is up, not that Unraid is reachable.
 
 > [!WARNING]
-> Every request uses your privileged Unraid API key upstream. The server binds to localhost by default. To expose it further (including to cloud clients such as ChatGPT connectors), put TLS in front with a reverse proxy and set `MCP_HTTP_ALLOWED_HOSTS` for DNS-rebinding protection. Never expose the endpoint unauthenticated to an untrusted network.
+> Every request uses your privileged Unraid API key upstream. The server binds to localhost by default. To expose it further (including to cloud clients such as Claude's custom connectors; see [Connect from cloud clients](#connect-from-cloud-clients)), put TLS in front with a reverse proxy or a tunnel and set `MCP_HTTP_ALLOWED_HOSTS` for DNS-rebinding protection. Never expose the endpoint unauthenticated to an untrusted network.
 
 ### Docker (HTTP transport)
 
@@ -914,7 +918,7 @@ Not if you run it on your own computer: `npx` starts the MCP server there, and i
 
 ### Which AI clients does it work with?
 
-Any MCP client. The [Quick start](#quick-start) has setup steps for Claude Code, Claude Desktop, Codex, and Gemini CLI, and remote clients can connect over the [HTTP transport](#remote-http-transport).
+Any MCP client that can start a local server or send a bearer token. The [Quick start](#quick-start) has setup steps for Claude Code, Claude Desktop, Codex, and Gemini CLI, and remote clients can connect over the [HTTP transport](#remote-http-transport). Cloud clients need a public HTTPS address; [Connect from cloud clients](#connect-from-cloud-clients) covers Claude's custom connectors and says why ChatGPT and the Gemini app can't connect yet.
 
 ### Can I keep it read-only?
 
