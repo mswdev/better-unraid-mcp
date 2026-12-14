@@ -18,13 +18,11 @@ Destructive tools ask for confirmation before they act. Set read-only mode to tr
 
 Never open this port to the internet without HTTPS in front of it.</Overview>
   <Category>AI: Tools:System</Category>
-  <!-- The server has no web page, so there is nothing for a WebUI link to open. -->
   <WebUI/>
   <TemplateURL>https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/templates/better-unraid-mcp.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/assets/icon.png</Icon>
   <Requires>An Unraid API key, created under Settings, Management Access, API Keys.</Requires>
   <MinVer>7.2.0</MinVer>
-  <!-- Unraid sends a variable's Default whenever its field is left empty, so optional variables the server does not default keep an empty Default. -->
   <Config Name="MCP port" Target="3000" Default="3737" Mode="tcp" Description="Port on this server that MCP clients connect to, at http://SERVER-IP:PORT/mcp." Type="Port" Display="always" Required="true" Mask="false">3737</Config>
   <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/better-unraid-mcp" Mode="rw" Description="Folder for the app's data. The container keeps this folder owned by root on purpose and stores its own data in the server sub-folder." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/better-unraid-mcp</Config>
   <Config Name="Unraid API URL" Target="UNRAID_API_URL" Default="" Mode="" Description="This server's LAN address followed by /graphql, for example http://192.168.1.10/graphql. Never use localhost; if the server forces SSL, use https and set Allow self-signed certificate to true." Type="Variable" Display="always" Required="true" Mask="false"></Config>
@@ -44,7 +42,6 @@ Never open this port to the internet without HTTPS in front of it.</Overview>
   <Config Name="SSH key path" Target="UNRAID_SSH_KEY_PATH" Default="" Mode="" Description="Set to /ssh/private_key to log in with the key mapped in SSH key file. Leave empty to use the SSH password." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SSH key file" Target="/ssh/private_key" Default="" Mode="ro" Description="Optional: an SSH private key file on this server, mapped read-only to /ssh/private_key. The server runs as user ID 1000, so that user must be able to read the file." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SSH idle seconds" Target="UNRAID_SSH_IDLE_SECONDS" Default="90" Mode="" Description="Seconds without use before the SSH connection closes. It reconnects on the next request." Type="Variable" Display="advanced" Required="false" Mask="false">90</Config>
-  <!-- Defaults for Unraid's Use Tailscale option. Apart from the state folder, they are kept only if Tailscale is switched on when the template is first applied. -->
   <TailscaleStateDir>/data/.tailscale_state</TailscaleStateDir>
   <TailscaleServe>serve</TailscaleServe>
   <TailscaleServePort>3000</TailscaleServePort>

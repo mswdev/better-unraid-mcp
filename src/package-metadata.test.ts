@@ -4,6 +4,7 @@ import {
   readManifestIconPath,
   readRepositoryFile,
   readRepositoryText,
+  XML_COMMENT_START,
 } from "./test-support.js";
 
 const PNG_SIGNATURE_HEX = "89504e470d0a1a0a";
@@ -14,6 +15,7 @@ const IHDR_COLOR_TYPE_OFFSET = 25;
 const COLOR_TYPE_RGBA = 6;
 const ICON_SIZE_PIXELS = 512;
 const REGISTRY_DESCRIPTION_MAX_LENGTH = 100;
+const ICON_SOURCE_PATH = "assets/icon.svg";
 
 describe("package metadata", () => {
   it("points manifest.json at a 512x512 RGBA PNG", () => {
@@ -51,5 +53,9 @@ describe("package metadata", () => {
     const buildScript = readRepositoryText("scripts/build-mcpb.mjs");
 
     expect(buildScript).toContain(`"${iconPath}"`);
+  });
+
+  it("keeps comments out of the icon source", () => {
+    expect(readRepositoryText(ICON_SOURCE_PATH)).not.toContain(XML_COMMENT_START);
   });
 });

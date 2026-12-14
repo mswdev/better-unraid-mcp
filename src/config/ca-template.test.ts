@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser, type Element, onWarningStopParsing } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
-import { REPOSITORY_ROOT, readRepositoryText } from "../test-support.js";
+import { REPOSITORY_ROOT, readRepositoryText, XML_COMMENT_START } from "../test-support.js";
 import { ENV_VARIABLE_NAMES, loadEnv } from "./env.js";
 
 const TEMPLATE_PATH = "templates/better-unraid-mcp.xml";
@@ -348,5 +348,9 @@ describe("Community Applications repository files", () => {
     const trackedXmlFiles = await listTrackedXmlFiles();
 
     expect(trackedXmlFiles).toEqual([PROFILE_PATH, TEMPLATE_PATH]);
+  });
+
+  it.each([TEMPLATE_PATH, PROFILE_PATH])("keeps comments out of %s", (path) => {
+    expect(readRepositoryText(path)).not.toContain(XML_COMMENT_START);
   });
 });
