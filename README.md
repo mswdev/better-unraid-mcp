@@ -285,7 +285,7 @@ The tools marked SSH in the [tool list](#tools) log in to your server over SSH f
 - **SSH user**: `root`.
 - **SSH password**: the root password, the one you sign in to the WebGUI with. This is the simplest route.
 
-To use a key instead, map the private key file in **SSH key file**, set **SSH key path** to `/ssh/private_key` (both under **Show more settings**), and leave **SSH password** empty. The server runs as user ID 1000, so that user must be able to read the key file; a key that only root can read doesn't work, and anything else on the server that runs as user ID 1000 can read the key too.
+To use a key instead, type the full path of the private key file itself in **SSH key file** (the folder picker can't select files), set **SSH key path** to `/ssh/private_key` (both under **Show more settings**), and leave **SSH password** empty. If the path you type doesn't exist, Unraid creates a folder there, and the server won't start while **SSH host** and **SSH key path** are set. The server runs as user ID 1000, so that user must be able to read the key file; a key that only root can read doesn't work, and anything else on the server that runs as user ID 1000 can read the key too.
 
 With **SSH host** filled in and neither a password nor a key path, the container doesn't start.
 
