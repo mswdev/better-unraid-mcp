@@ -15,6 +15,7 @@ const SSH_KEY_PATH_VARIABLE = "UNRAID_SSH_KEY_PATH";
 const OPTION_SEPARATOR = "|";
 const CHECKED_CONFIG_TYPES = ["Port", "Path", "Variable"];
 const TAILSCALE_PREFIX = "TAILSCALE_";
+const TAILSCALE_ELEMENT_PREFIX = "Tailscale";
 const XML_MIME_TYPE = "text/xml";
 const XML_FILE_PATTERN = /\.xml$/i;
 const RAW_DESCRIPTION_PATTERN = /\bDescription\s*=\s*(["'])(?<text>.*?)\1/gs;
@@ -134,6 +135,10 @@ function readServerDefault(name: string): string | undefined {
   }
   const value = SERVER_DEFAULTS[name];
   return value === undefined ? undefined : String(value);
+}
+
+function isTailscaleElement(name: string): boolean {
+  return name.startsWith(TAILSCALE_ELEMENT_PREFIX);
 }
 
 function readRawProse(text: string): string[] {
@@ -293,6 +298,21 @@ describe("Community Applications template settings", () => {
 
   it.each(EXTRA_DOCKER_ARGUMENT_ELEMENTS)("passes no extra docker arguments in %s", (element) => {
     expect(readChildText(template, element) ?? "").toBe("");
+  });
+
+  it("sets no Tailscale element beyond the ones it pins", () => {
+    const pinnedElements = FIXED_CONTAINER_SETTINGS.map(({ element }) => element);
+
+    const tailscaleElements = Array.from(
+      template.getElementsByTagName("*"),
+      (element) => element.tagName,
+    ).filter(isTailscaleElement);
+
+    expect(tailscaleElements.sort()).toEqual(pinnedElements.filter(isTailscaleElement).sort());
+  });
+
+  it("never switches Tailscale on", () => {
+    expect(readChildText(template, "TailscaleEnabled")).toBeUndefined();
   });
 });
 
