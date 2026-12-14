@@ -80,6 +80,7 @@ const VARIABLE_LAYOUT = [
 const PROFILE_DONATION_ELEMENTS = ["DonateLink", "DonateText"];
 const EXTRA_DOCKER_ARGUMENT_ELEMENTS = ["ExtraParams", "PostArgs"];
 const API_URL_SSL_SETTINGS = ["is No", "is Yes", "is Strict"];
+const SSH_HOST_WARNINGS = ["root", "any file", "even in read-only mode", "any command"];
 const REQUIRED_SOURCE = {
   UNRAID_API_URL: "https://unraid.invalid/graphql",
   UNRAID_API_KEY: "dummy-api-key",
@@ -348,6 +349,13 @@ describe("Community Applications field descriptions", () => {
     "tells users whose Use SSL/TLS %s which API URL to use",
     (setting) => {
       expect(findVariable("UNRAID_API_URL")?.description).toContain(setting);
+    },
+  );
+
+  it.each(SSH_HOST_WARNINGS)(
+    "says in the SSH host description what turning SSH on allows: %s",
+    (warning) => {
+      expect(findVariable("UNRAID_SSH_HOST")?.description).toContain(warning);
     },
   );
 });
