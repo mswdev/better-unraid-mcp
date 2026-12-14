@@ -3,7 +3,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser, type Element, onWarningStopParsing } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
-import { REPOSITORY_ROOT, readRepositoryText, XML_COMMENT_START } from "../test-support.js";
+import {
+  RAW_MAIN_URL,
+  REPOSITORY_ROOT,
+  readManifestIconPath,
+  readRepositoryText,
+  XML_COMMENT_START,
+} from "../test-support.js";
 import { ENV_VARIABLE_NAMES, loadEnv } from "./env.js";
 
 const TEMPLATE_PATH = "templates/better-unraid-mcp.xml";
@@ -282,6 +288,19 @@ describe("Community Applications template container", () => {
     expect(otherReadOnlyPaths).toEqual([]);
     expect(keyFile).toBeDefined();
     expect(keyPath?.description).toContain(keyFile?.target);
+  });
+});
+
+describe("Community Applications download addresses", () => {
+  it.each([
+    { file: TEMPLATE_PATH, root: template },
+    { file: PROFILE_PATH, root: profile },
+  ])("points the icon in $file at the manifest icon on the main branch", ({ root }) => {
+    expect(readChildText(root, "Icon")).toBe(`${RAW_MAIN_URL}${readManifestIconPath()}`);
+  });
+
+  it("points TemplateURL at this template on the main branch", () => {
+    expect(readChildText(template, "TemplateURL")).toBe(`${RAW_MAIN_URL}${TEMPLATE_PATH}`);
   });
 });
 
