@@ -79,6 +79,7 @@ const VARIABLE_LAYOUT = [
 ];
 const PROFILE_DONATION_ELEMENTS = ["DonateLink", "DonateText"];
 const EXTRA_DOCKER_ARGUMENT_ELEMENTS = ["ExtraParams", "PostArgs"];
+const API_URL_SSL_SETTINGS = ["is No", "is Yes", "is Strict"];
 const REQUIRED_SOURCE = {
   UNRAID_API_URL: "https://unraid.invalid/graphql",
   UNRAID_API_KEY: "dummy-api-key",
@@ -340,6 +341,15 @@ describe("Community Applications template text", () => {
 
     expect(placeholders).toEqual([]);
   });
+});
+
+describe("Community Applications field descriptions", () => {
+  it.each(API_URL_SSL_SETTINGS)(
+    "tells users whose Use SSL/TLS %s which API URL to use",
+    (setting) => {
+      expect(findVariable("UNRAID_API_URL")?.description).toContain(setting);
+    },
+  );
 });
 
 describe("Community Applications template overview", () => {
