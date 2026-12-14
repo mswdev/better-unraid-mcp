@@ -53,6 +53,7 @@ const FIXED_CONTAINER_SETTINGS = [
   { element: "Category", value: "AI: Tools:System" },
   { element: "MinVer", value: "7.2.0" },
   { element: "TailscaleStateDir", value: "/data/.tailscale_state" },
+  { element: "TailscaleUserspaceNetworking", value: "true" },
   { element: "TailscaleServe", value: "serve" },
   { element: "TailscaleServePort", value: CONTAINER_PORT },
   { element: "TailscaleServeTarget", value: "http://127.0.0.1" },

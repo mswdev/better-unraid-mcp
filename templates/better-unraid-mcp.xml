@@ -43,6 +43,7 @@ Never open this port to the internet without HTTPS in front of it.</Overview>
   <Config Name="SSH key file" Target="/ssh/private_key" Default="" Mode="ro" Description="Optional: an SSH private key file on this server, mapped read-only to /ssh/private_key. The server runs as user ID 1000, so that user must be able to read the file." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SSH idle seconds" Target="UNRAID_SSH_IDLE_SECONDS" Default="90" Mode="" Description="Seconds without use before the SSH connection closes. It reconnects on the next request." Type="Variable" Display="advanced" Required="false" Mask="false">90</Config>
   <TailscaleStateDir>/data/.tailscale_state</TailscaleStateDir>
+  <TailscaleUserspaceNetworking>true</TailscaleUserspaceNetworking>
   <TailscaleServe>serve</TailscaleServe>
   <TailscaleServePort>3000</TailscaleServePort>
   <TailscaleServeTarget>http://127.0.0.1</TailscaleServeTarget>
