@@ -62,7 +62,9 @@ unraid-api apikey --create
 
 ### 2. Add the server to your MCP client
 
-Open the entry for your client. Its first part starts the server on your computer with `npx`, using the API key from step 1. Its second part is for a server you [run on your Unraid server](#run-it-on-your-unraid-server): it connects to the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up (`https://mcp.example.com/mcp` in the examples), and sends the [bearer token](#2-generate-a-bearer-token) in the header `Authorization: Bearer your-bearer-token`, with your token in place of `your-bearer-token`. The documentation of these clients doesn't say whether they send that header to a plain-http address on your LAN, such as `http://SERVER-IP:3737/mcp`, so no entry uses one.
+Open the entry for your client. Its first part starts the server on your computer with `npx`, using the API key from step 1.
+
+Its second part is for a server you [run on your Unraid server](#run-it-on-your-unraid-server): it connects to the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up (`https://mcp.example.com/mcp` in the examples), and sends the [bearer token](#2-generate-a-bearer-token) in the header `Authorization: Bearer your-bearer-token`, with your token in place of `your-bearer-token`. The documentation of Claude Code, Codex, Gemini CLI, Antigravity and Grok Build doesn't say whether they send that header to a plain-http address on your LAN, such as `http://SERVER-IP:3737/mcp`, so no entry uses one.
 
 <details open>
 <summary><strong>Claude Code</strong></summary>
@@ -144,7 +146,7 @@ url = "https://mcp.example.com/mcp"
 bearer_token_env_var = "MCP_HTTP_BEARER_TOKEN"
 ```
 
-Codex sends the value of the environment variable that `bearer_token_env_var` names as the bearer token, so set `MCP_HTTP_BEARER_TOKEN` to your token in the terminal before you start Codex, for example with `export MCP_HTTP_BEARER_TOKEN=your-bearer-token` on macOS or Linux.
+Codex sends the value of the environment variable that `bearer_token_env_var` names as the bearer token. For the Codex CLI, set `MCP_HTTP_BEARER_TOKEN` to your token in the terminal before you start `codex`, for example with `export MCP_HTTP_BEARER_TOKEN=your-bearer-token` on macOS or Linux.
 
 </details>
 
@@ -283,7 +285,7 @@ To connect to a server on Unraid, use this entry instead:
 <details>
 <summary><strong>Grok Bot</strong></summary>
 
-Grok Bot calls connectors from SpaceXSI servers, not from your computer, and runs commands on its own cloud computer. So it has no entry that starts the server on your computer, and it connects to the server's public HTTPS address from [Connect from cloud clients](#connect-from-cloud-clients).
+Grok Bot calls connectors from SpaceXSI servers and runs command servers on the Bot's cloud computer, so it has no entry that starts the server on your computer, and it connects to the server's public HTTPS address from [Connect from cloud clients](#connect-from-cloud-clients).
 
 To connect to a server on Unraid, in the Grok Bot desktop app:
 
