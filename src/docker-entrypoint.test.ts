@@ -287,6 +287,7 @@ describe("docker/entrypoint.sh", () => {
     it.each([
       "/data//server",
       "/data/./server",
+      "/data/./server/",
       "/data/server/.",
       "/data/.",
       "/data/../etc",
