@@ -502,7 +502,7 @@ describe("docker/entrypoint.sh", () => {
 
     it("refuses to hand it over when it resolves to another folder once created", () => {
       const folders = [
-        folder(DATA_DIR, { owner: NODE_OWNER, resolvedPath: "/data/.tailscale_state" }),
+        folder(DATA_DIR, { owner: ROOT_OWNER, resolvedPath: "/data/.tailscale_state" }),
       ];
       const start = asRoot({ MCP_DATA_DIR: DATA_DIR }, folders);
 
@@ -513,7 +513,7 @@ describe("docker/entrypoint.sh", () => {
     });
 
     it("refuses to hand it over when it is the same folder as /data", () => {
-      const sameAsVolumeRoot = { owner: NODE_OWNER, identity: folder(VOLUME_ROOT).identity };
+      const sameAsVolumeRoot = { owner: ROOT_OWNER, identity: folder(VOLUME_ROOT).identity };
       const start = asRoot({ MCP_DATA_DIR: DATA_DIR }, [folder(DATA_DIR, sameAsVolumeRoot)]);
 
       const run = runEntrypoint(harness, start);
