@@ -269,7 +269,7 @@ Then, from another computer on your LAN:
    curl -i -X POST http://SERVER-IP:3737/mcp
    ```
 
-   The answer starts with `HTTP/1.1 401 Unauthorized`: the server refuses requests that don't carry the bearer token. (Opening `/mcp` in a browser gives `405 Method Not Allowed` instead, which is also expected.)
+   The answer starts with `HTTP/1.1 401 Unauthorized`: the server refuses requests that don't carry the bearer token. (With **Stateful sessions** left at `false`, opening `/mcp` in a browser gives `405 Method Not Allowed` instead, which is also expected; with it set to `true`, a browser gets the same `401`.)
 
 Those two checks show that the server is up, not that it can reach the Unraid API. To check that, and SSH if you set it up, run the [doctor](#3-verify-your-setup) inside the container from the Unraid web terminal:
 
