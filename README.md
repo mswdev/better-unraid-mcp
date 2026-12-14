@@ -341,7 +341,7 @@ You need a domain whose DNS you manage, a public IPv4 address on your router, an
 4. Set **Public URL** to `https://mcp.example.com/mcp`.
 5. Run the [two checks](#2-check-the-public-address).
 
-The keep-alive is why those settings matter. The answer to a tool call is a stream. For a slow call it begins with a `: keepalive` line 25 seconds after the request arrives, and the server sends another every 25 seconds until the result ([Remote HTTP transport](#remote-http-transport) has the details). A proxy with an idle timeout closes a connection on which nothing has arrived for that long; nginx's default (`proxy_read_timeout`) is 60 seconds. Each keep-alive restarts that clock, but only if the proxy passes it on instead of buffering it.
+The keep-alive is why those settings matter. The answer to a tool call is a stream. For a slow call it begins with a `: keepalive` line 25 seconds after the request arrives, and the server sends another every 25 seconds until the result ([Remote HTTP transport](#remote-http-transport) has the details). A proxy with an idle timeout closes a connection on which nothing has arrived for that long; nginx's default (`proxy_read_timeout`) is 60 seconds. Each keep-alive restarts that clock. A proxy that buffers the answer still holds the keep-alives back from Claude and from anything in front of the proxy, so they see nothing until the result.
 
 An nginx example; replace the host name, the certificate paths and `192.168.1.10` with your own:
 
