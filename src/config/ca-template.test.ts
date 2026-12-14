@@ -16,7 +16,9 @@ const TEMPLATE_PATH = "templates/better-unraid-mcp.xml";
 const PROFILE_PATH = "ca_profile.xml";
 const PUBLISHED_IMAGE = "ghcr.io/mswdev/better-unraid-mcp:latest";
 const CONTAINER_PORT = "3000";
+const HOST_PORT = "3737";
 const DATA_FOLDER = "/data";
+const HOST_APPDATA_PATH = "/mnt/user/appdata/better-unraid-mcp";
 const SSH_KEY_PATH_VARIABLE = "UNRAID_SSH_KEY_PATH";
 const OPTION_SEPARATOR = "|";
 const CHECKED_CONFIG_TYPES = ["Port", "Path", "Variable"];
@@ -279,12 +281,16 @@ describe("Community Applications template container", () => {
     expect(ports.map((port) => [port.target, port.mode])).toEqual([[CONTAINER_PORT, "tcp"]]);
   });
 
-  it("maps the /data folder read-write", () => {
+  it("maps the /data folder read-write to the app's appdata folder", () => {
     const dataFolder = configs.find(
       (config) => config.type === "Path" && config.target === DATA_FOLDER,
     );
 
     expect(dataFolder?.mode).toBe("rw");
+    expect([dataFolder?.defaultValue, dataFolder?.value]).toEqual([
+      HOST_APPDATA_PATH,
+      HOST_APPDATA_PATH,
+    ]);
   });
 
   it("maps the SSH key file read-only where the key path field says it is", () => {
@@ -324,10 +330,10 @@ describe("Community Applications template settings", () => {
     expect(layout).toEqual(VARIABLE_LAYOUT);
   });
 
-  it("suggests a host port other than 3000, which many other apps use", () => {
+  it("suggests host port 3737 rather than 3000, which many other apps use", () => {
     const [port] = configs.filter((config) => config.type === "Port");
 
-    expect([port?.defaultValue, port?.value]).not.toContain(CONTAINER_PORT);
+    expect([port?.defaultValue, port?.value]).toEqual([HOST_PORT, HOST_PORT]);
   });
 
   it.each(EXTRA_DOCKER_ARGUMENT_ELEMENTS)("passes no extra docker arguments in %s", (element) => {
