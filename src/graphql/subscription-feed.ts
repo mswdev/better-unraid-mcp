@@ -33,7 +33,7 @@ export type GraphqlWsClientFactory = (options: ClientOptions) => {
 export interface SubscriptionFeedOptions {
   endpoint: string;
   apiKey: string;
-  allowSelfSigned?: boolean;
+  allowSelfSigned: boolean;
   /** Injectable client factory (tests). Default builds a real graphql-ws client. */
   createClientImpl?: () => CreateClientLike;
   /** Injectable graphql-ws factory behind the default client (tests). Default: `createClient`. */
@@ -112,7 +112,7 @@ function realClient(
   const client = createGraphqlWsClient({
     url: toWsUrl(options.endpoint),
     connectionParams: { "x-api-key": options.apiKey },
-    webSocketImpl: webSocketClassFor(options.allowSelfSigned ?? false),
+    webSocketImpl: webSocketClassFor(options.allowSelfSigned),
     lazy: true,
     retryAttempts: RETRY_ATTEMPTS,
     shouldRetry: () => true,

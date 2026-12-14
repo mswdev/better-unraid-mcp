@@ -25,6 +25,7 @@ function idleFeed(): SubscriptionFeed {
   return new SubscriptionFeed({
     endpoint: "http://tower.local/graphql",
     apiKey: "k",
+    allowSelfSigned: false,
     createClientImpl: () => {
       throw new Error("no subscription is opened while listing");
     },

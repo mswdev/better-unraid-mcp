@@ -38,7 +38,7 @@ function fakeClientFactory() {
   return { factory, subscriptions, unsubscribed, builtCount: () => built };
 }
 
-const options = { endpoint: "https://tower.local/graphql", apiKey: "k" };
+const options = { endpoint: "https://tower.local/graphql", apiKey: "k", allowSelfSigned: false };
 
 describe("toWsUrl", () => {
   it("maps https to wss and http to ws", () => {
@@ -160,15 +160,6 @@ describe("SubscriptionFeed default graphql-ws client", () => {
       allowSelfSigned: false,
       createGraphqlWsClient: graphqlWs.create,
     });
-
-    feed.subscribe("subscription { a }", undefined, { onData: () => {} });
-
-    expect(graphqlWs.built[0].webSocketImpl).toBe(WebSocket);
-  });
-
-  it("hands graphql-ws the plain ws WebSocket when the self-signed setting is absent", () => {
-    const graphqlWs = fakeGraphqlWs();
-    const feed = new SubscriptionFeed({ ...options, createGraphqlWsClient: graphqlWs.create });
 
     feed.subscribe("subscription { a }", undefined, { onData: () => {} });
 
