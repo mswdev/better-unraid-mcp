@@ -143,10 +143,8 @@ To connect to a server on Unraid, add this table to `~/.codex/config.toml` inste
 ```toml
 [mcp_servers.better-unraid]
 url = "https://mcp.example.com/mcp"
-bearer_token_env_var = "MCP_HTTP_BEARER_TOKEN"
+http_headers = { "Authorization" = "Bearer your-bearer-token" }
 ```
-
-Codex sends the value of the environment variable that `bearer_token_env_var` names as the bearer token. For the Codex CLI, set `MCP_HTTP_BEARER_TOKEN` to your token in the terminal before you start `codex`, for example with `export MCP_HTTP_BEARER_TOKEN=your-bearer-token` on macOS or Linux.
 
 </details>
 
