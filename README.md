@@ -316,6 +316,7 @@ Anyone who reaches that address with the bearer token can use every tool the ser
 Pick a route. Each one ends with the [two checks](#2-check-the-public-address) in the next step.
 
 - [A reverse proxy with your own domain](#a-reverse-proxy-with-your-own-domain), if your router has a public IPv4 address and can forward port 443.
+- [Cloudflare Tunnel](#cloudflare-tunnel), if your domain is on Cloudflare. You forward no ports.
 
 #### The Public URL field
 
@@ -362,6 +363,25 @@ server {
 Without `proxy_set_header Host $host;`, nginx sends the address from `proxy_pass` as the host name. `proxy_buffering off;` turns buffering off for this site; the server's streamed answers also carry `X-Accel-Buffering: no`, which tells nginx the same for each answer. The default `proxy_read_timeout` of 60 seconds is already above 25.
 
 If a firewall, WAF or bot protection in front of the server answers Claude with `403` (or a rate limiter with `429`), allow Anthropic's outbound addresses in it, or exempt `/mcp` from the rule. Anthropic lists them on its [IP addresses](https://platform.claude.com/docs/en/api/ip-addresses) page; today they are `160.79.104.0/21` and `153.61.208.0/20`. All Anthropic customers share these addresses, so allowing them doesn't replace the bearer token.
+
+#### Cloudflare Tunnel
+
+You need a Cloudflare account and a domain on Cloudflare. The connector, `cloudflared`, runs in a container on your server and opens outbound connections to Cloudflare, so you forward no ports on your router. These steps follow Cloudflare's [Get started](https://developers.cloudflare.com/tunnel/get-started/) page:
+
+1. In the Cloudflare dashboard, go to **Networking > Tunnels** and select **Create Tunnel**. Enter a name, such as `unraid-mcp`, and select **Create Tunnel**.
+2. Copy the tunnel token, the long string starting with `eyJ` that Cloudflare shows in the commands under **Install and Run** when you create the tunnel. You can copy it again later from the **Tunnel token** card on the tunnel's **Overview** tab. Cloudflare says anyone with the token can run the tunnel, so treat it like a password.
+3. Run the connector on Unraid. On the **Docker** tab, click **Add Container** and fill in:
+   - **Name**: `cloudflared`
+   - **Repository**: `cloudflare/cloudflared:latest`
+   - Switch the form from **Basic View** to **Advanced View**, and enter `tunnel --no-autoupdate run` in **Post Arguments**.
+   - Click **Add another Path, Port, Variable, Label or Device**, set **Config Type** to **Variable**, **Name** to `Tunnel token`, **Key** to `TUNNEL_TOKEN` and **Value** to the token, set **Password Mask** to **Yes**, and click **Add**.
+
+   Click **Apply**, then turn the container's **Autostart** on. Back in the Cloudflare dashboard, select **Continue** once the tunnel connects.
+4. On the tunnel's page, under **Routes**, select **Add route**, then **Published application**. Under **Hostname**, enter a subdomain such as `mcp` and pick your domain. For **Service URL**, enter `http://SERVER-IP:3737`, the server's LAN address and MCP port; `localhost` would mean the `cloudflared` container itself. Select **Add route**.
+5. Set **Public URL** to `https://mcp.example.com/mcp`, with your host name.
+6. Run the [two checks](#2-check-the-public-address).
+
+Cloudflare applies its WAF, bot protection and DDoS protection to traffic through a tunnel. If one of them answers Claude with `403`, allow Anthropic's outbound addresses as described at the end of [the reverse proxy route](#a-reverse-proxy-with-your-own-domain). Cloudflare also documents that a tunnel buffers a response unless it has the header `Content-Type: text/event-stream`, and that it answers with error 524 when the server "did not provide an HTTP response" within its 125-second Proxy Read Timeout. The server sends its answers to MCP requests as `text/event-stream`, and a slow call's answer begins with the first keep-alive, 25 seconds in. If **Allowed host names** is set and `/mcp` answers `403` with `Invalid Host header`, set the route's **HTTP Host Header** to your public host name.
 
 ### 2. Check the public address
 
