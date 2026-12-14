@@ -30,6 +30,8 @@ const RAW_DESCRIPTION_PATTERN = /\bDescription\s*=\s*(["'])(?<text>.*?)\1/gs;
 const RAW_PROSE_ELEMENT_PATTERN = /<(Overview|Requires)\b[^>]*>(?<text>.*?)<\/\1>/gs;
 const PROSE_ELEMENT_NAMES = ["Overview", "Requires"];
 const MARKUP_OR_BARE_AMPERSAND = /[<>[\]]|&(?!amp;)/;
+const MALFORMED_XML_TEXT =
+  /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\dA-Fa-f]+);)|\]\]>|[^\t\n\r\x20-\u{10FFFF}]/u;
 const REQUIRED_HTTP_VARIABLES = ["UNRAID_API_URL", "UNRAID_API_KEY", "MCP_HTTP_BEARER_TOKEN"];
 const SECRET_VARIABLES = ["UNRAID_API_KEY", "MCP_HTTP_BEARER_TOKEN", "UNRAID_SSH_PASSWORD"];
 const VARIABLES_LEFT_OUT = [
@@ -439,5 +441,9 @@ describe("Community Applications repository files", () => {
 
   it.each([TEMPLATE_PATH, PROFILE_PATH])("keeps comments out of %s", (path) => {
     expect(readRepositoryText(path)).not.toContain(XML_COMMENT_START);
+  });
+
+  it.each([TEMPLATE_PATH, PROFILE_PATH])("keeps %s well-formed for Unraid's XML loader", (path) => {
+    expect(MALFORMED_XML_TEXT.test(readRepositoryText(path))).toBe(false);
   });
 });
