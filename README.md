@@ -420,6 +420,38 @@ Run these two checks with your public address in place of `https://mcp.example.c
 
 If the second check answers `403` with `Invalid Host header`, **Allowed host names** is set and the request arrived with a host name that isn't on it. Set **Public URL** to this address, or make the proxy pass the `Host` header through. For any other answer, check the address and port the route forwards to, and that the container is running.
 
+### 3. Add it to Claude as a custom connector
+
+These are Anthropic's steps from [Add a connector that isn't in the directory](https://claude.com/docs/connectors/custom/add-unlisted.md), for a Free, Pro, Max or Ultra plan, on claude.ai or in Claude Desktop:
+
+1. Go to **Customize > Connectors**.
+2. Select **Add**, then **Add custom connector**.
+3. Enter the Public URL, such as `https://mcp.example.com/mcp`, and a name if the dialog asks for one. Click **Continue**.
+4. Check the sign-in method. The server answers Claude's first request with `401` and offers no OAuth sign-in. On 2026-12-10, after that answer, the dialog showed **API key** as the **Detected** sign-in method, with **Send as** set to **Authorization: Bearer**. Keep both and paste the bearer token alone; Claude adds `Bearer ` itself.
+
+   If your dialog offers no **API key**, choose **No sign-in** and add a request header instead: the header `authorization` with the value `Bearer ` followed by your token, including the space. Claude sends a request header's value exactly as you type it.
+5. Click **Add**. If the connector then shows **Connect**, click it.
+
+To use it in a conversation, click **+** in the chat and turn the connector on under **Connectors**.
+
+- On the Free plan you can add one custom connector. On Team and Enterprise plans, an Owner adds it under **Organization settings > Connectors**, and everyone who uses it shares the one token.
+- You can't change the sign-in settings or the address of a connector after you add it. To change the token or the address, remove the connector (its three-dot menu, then **Remove**) and add it again.
+- Other Claude products that use your account's connectors see this one too. At the time of writing that includes Claude Duet, which Anthropic says runs on your Claude account, "so the memory, skills, and connectors you've set up in Claude are there". Anthropic also says some connectors have limited features in Duet.
+
+#### If Claude can't connect
+
+Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/troubleshooting.md) lists these causes, among others:
+
+- **"Couldn't reach the MCP server", with nothing in your proxy's or the server's logs**: the host name resolves to a private or carrier-grade NAT address, has no public `A` record, or resolves differently outside your network. Check it with a public DNS lookup.
+- **`403` or `429` from something in front of the server**: allow Anthropic's outbound addresses, as described at the end of [the reverse proxy route](#a-reverse-proxy-with-your-own-domain).
+- **A redirect to another host**: Claude drops the `Authorization` header when it follows one. Enter the address the server answers on, not one that redirects to it.
+
+### What to expect in Claude
+
+- **Limits.** For claude.ai and Desktop, Anthropic lists a maximum tool result size of "\~150,000 characters" and a tool call timeout of "240 seconds per tool call". `user_script_run` lets a script run for up to 300 seconds, and `flash_backup` gives its archive step up to 15 minutes, so a long script or a large backup can take longer than Claude waits.
+- **Confirmation prompts.** Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own by sending `confirm: true`. With the template's settings, you see a prompt only when the assistant hasn't confirmed and the client uses protocol revision 2026-07-28 and says it can show one; the server then asks you through the client instead of refusing. On an older revision, with **Stateful sessions** left at `false` as in the template, the tool refuses and tells the assistant to call again with `confirm: true`, which it can do without asking you. Anthropic says not to rely on these forms in Claude before 2026-07-28, and that Claude can't always show one. When this was checked on 2026-12-10, Claude used 2026-07-28.
+- **Live resources.** Anthropic lists resource subscriptions as not supported yet, so Claude doesn't receive the updates the live resources push.
+
 ## Tools
 
 Read-only tools never change anything. Destructive tools always require `confirm: true`; without it they refuse and leave your server alone.
