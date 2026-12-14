@@ -15,7 +15,7 @@
 [![Docker](https://img.shields.io/badge/ghcr.io-better--unraid--mcp-2496ed?logo=docker&logoColor=white)](https://github.com/mswdev/better-unraid-mcp/pkgs/container/better-unraid-mcp)
 [![Claude Desktop bundle](https://img.shields.io/badge/.mcpb-one--click%20install-d97706)](https://github.com/mswdev/better-unraid-mcp/releases/latest)
 
-[Features](#features) · [Quick start](#quick-start) · [On your Unraid server](#run-it-on-your-unraid-server) · [Tools](#tools) · [MCP features](#mcp-features-beyond-tools) · [Configuration](#configuration) · [HTTP transport](#remote-http-transport) · [Security](#security) · [FAQ](#faq) · [Development](#development)
+[Features](#features) · [Quick start](#quick-start) · [On your Unraid server](#run-it-on-your-unraid-server) · [Cloud clients](#connect-from-cloud-clients) · [Tools](#tools) · [MCP features](#mcp-features-beyond-tools) · [Configuration](#configuration) · [HTTP transport](#remote-http-transport) · [Security](#security) · [FAQ](#faq) · [Development](#development)
 
 <img src="assets/demo.svg" alt="Better Unraid MCP in a Claude Code session: asking why the array is degraded, getting a health rollup, and a gated container restart" width="760">
 
@@ -237,7 +237,7 @@ These are the fields the template always shows, in its order. The ones under **S
 | **Unraid API URL** | Your server's address followed by `/graphql`, chosen from the table below. |
 | **Unraid API key** | The key from step 1. |
 | **Bearer token** | The token from step 2. It must be at least 32 characters. |
-| **Public URL** | Leave empty while you connect only from your LAN. Once HTTPS is in front of the server for cloud clients, enter the `https://` address they use, with `/mcp` straight after the host name, such as `https://mcp.example.com/mcp`. An `http://` address, or one with a folder before `/mcp` such as `https://example.com/unraid/mcp`, stops the container from starting. When **Allowed host names** is set, this host name is added to it. |
+| **Public URL** | Leave empty while you connect only from your LAN. Once HTTPS is in front of the server for cloud clients, enter the `https://` address they use, with `/mcp` straight after the host name, such as `https://mcp.example.com/mcp`. An `http://` address, or one with a folder before `/mcp` such as `https://example.com/unraid/mcp`, stops the container from starting. When **Allowed host names** is set, this host name is added to it. See [Connect from cloud clients](#connect-from-cloud-clients). |
 | **Read-only mode** | `false` (the default) lets the assistant change things. Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own. `true` removes every tool that can change the server; reading files over SSH still works. |
 | **SSH host** | Leave empty unless you want the host tools. See [Host tools over SSH](#host-tools-over-ssh). |
 | **SSH user** | Keep `root`. |
@@ -275,7 +275,7 @@ Those two checks show that the server is up, not that it can reach the Unraid AP
 docker exec -u node Better-Unraid-MCP node /app/dist/index.js doctor
 ```
 
-To add the server to an MCP client, see [Remote HTTP transport](#remote-http-transport). The address is `http://SERVER-IP:3737/mcp`, and every request to it must carry the header `Authorization: Bearer YOUR-TOKEN`. The connection is plain HTTP, so the token crosses your LAN unencrypted.
+To add the server to an MCP client, see [Remote HTTP transport](#remote-http-transport). The address is `http://SERVER-IP:3737/mcp`, and every request to it must carry the header `Authorization: Bearer YOUR-TOKEN`. The connection is plain HTTP, so the token crosses your LAN unencrypted. For cloud clients, such as a custom connector in Claude, see [Connect from cloud clients](#connect-from-cloud-clients).
 
 ### Host tools over SSH
 
@@ -298,6 +298,85 @@ The **Appdata** folder is `/data` inside the container. On every start, the cont
 - **Updating.** When a new image is published, the **Docker** tab offers **apply update** for the container; **Check for Updates** looks right away. Unraid pulls the new image and recreates the container with your settings, and the appdata folder stays.
 - **Stopping.** When you stop the container, the server lets running tool calls finish for up to 5 seconds, then exits.
 - **Health.** The **Docker** tab shows the result of the container's health check: `starting` until the first check passes, then `healthy` or `unhealthy`. Healthy means the server answers `/healthz` inside the container; it doesn't mean the server can reach the Unraid API, which the doctor above checks. Unhealthy means that check failed three times in a row; look at the container's **Logs**.
+
+## Connect from cloud clients
+
+A cloud client, such as a custom connector in Claude, connects to the server from its vendor's servers, not from your computer, even when you type in its desktop or mobile app. Anthropic says that for every Claude client, including claude.ai, Claude Desktop, Cowork and the mobile apps, Claude reaches a custom connector "from Anthropic's cloud infrastructure, rather than from your local device". The LAN address `http://SERVER-IP:3737/mcp` is out of its reach, so the server first needs a public HTTPS address.
+
+Anthropic's [connector](https://claude.com/docs/connectors/custom/add-unlisted.md) and [troubleshooting](https://claude.com/docs/connectors/building/troubleshooting.md) pages set these rules for that address:
+
+- **HTTPS on port 443, reachable from the public internet.** Claude can't connect to a URL that names another port, such as `https://example.com:8443/mcp`.
+- **A host name with a public IPv4 address.** It needs an `A` record in public DNS, because connectors are IPv4-only.
+- **No private or carrier-grade NAT addresses.** Claude refuses a host name that resolves to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`, to a loopback or link-local address, or to a mix of public and private addresses.
+
+Anyone who reaches that address with the bearer token can use every tool the server offers, so read [Before you expose it to the internet](#before-you-expose-it-to-the-internet) first.
+
+### 1. Give the server a public HTTPS address
+
+Pick a route. Each one ends with the [two checks](#2-check-the-public-address) in the next step.
+
+- [A reverse proxy with your own domain](#a-reverse-proxy-with-your-own-domain), if your router has a public IPv4 address and can forward port 443.
+
+#### The Public URL field
+
+Every route ends by entering the public address in the template's **Public URL** field: on the **Docker** tab, click the container's icon, choose **Edit**, fill in the field and click **Apply**. Enter the address exactly as you will give it to Claude, with `/mcp` straight after the host name and no port, such as `https://mcp.example.com/mcp`. The server accepts a port, but Claude connects only on 443. In this release the server does two things with the address:
+
+- **It checks it at start-up.** The address must start with `https://`, have `/mcp` straight after the host name (a trailing slash is accepted), and have no user name, password, query string or fragment. Anything else stops the container, so it then doesn't answer on your LAN either. Check that the container is running after **Apply**.
+- **It adds the host name to Allowed host names.** When **Allowed host names** (under **Show more settings**) is set, the server accepts the Public URL's host name as well. When that field is empty, the server accepts any host name, and Public URL changes nothing.
+
+The field doesn't make the server reachable; the route does.
+
+#### A reverse proxy with your own domain
+
+You need a domain whose DNS you manage, a public IPv4 address on your router, and a reverse proxy that serves HTTPS. If the internet address your router shows is in `100.64.0.0/10`, it is a carrier-grade NAT address, which Claude refuses; use another route.
+
+1. In your domain's DNS, point a host name such as `mcp.example.com` at your public IPv4 address. On your router, forward TCP port 443 to the proxy.
+2. Give the proxy a TLS certificate for that name.
+3. Make the proxy forward that name to the server's LAN address and MCP port, `http://SERVER-IP:3737`, never `localhost`, with these settings:
+   - **Pass the `Host` header through unchanged.** The server checks it only when **Allowed host names** is set, and then refuses a name that isn't on that list with `403` and `Invalid Host header`.
+   - **Don't buffer responses**, so each keep-alive reaches the client when the server sends it.
+   - **Allow long-lived responses.** A tool call can run for minutes. If the proxy limits how long it waits for a response to begin, or for its next part, keep that limit above 25 seconds, and don't cap how long a response may last.
+4. Set **Public URL** to `https://mcp.example.com/mcp`.
+5. Run the [two checks](#2-check-the-public-address).
+
+The keep-alive is why those settings matter. The answer to a tool call is a stream. For a slow call it begins with a `: keepalive` line 25 seconds after the request arrives, and the server sends another every 25 seconds until the result ([Remote HTTP transport](#remote-http-transport) has the details). A proxy with an idle timeout closes a connection on which nothing has arrived for that long; nginx's default (`proxy_read_timeout`) is 60 seconds. Each keep-alive restarts that clock, but only if the proxy passes it on instead of buffering it.
+
+An nginx example; replace the host name, the certificate paths and `192.168.1.10` with your own:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name mcp.example.com;
+
+    ssl_certificate     /etc/nginx/certs/mcp.example.com.crt;
+    ssl_certificate_key /etc/nginx/certs/mcp.example.com.key;
+
+    location / {
+        proxy_pass http://192.168.1.10:3737;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+    }
+}
+```
+
+Without `proxy_set_header Host $host;`, nginx sends the address from `proxy_pass` as the host name. `proxy_buffering off;` turns buffering off for this site; the server's streamed answers also carry `X-Accel-Buffering: no`, which tells nginx the same for each answer. The default `proxy_read_timeout` of 60 seconds is already above 25.
+
+If a firewall, WAF or bot protection in front of the server answers Claude with `403` (or a rate limiter with `429`), allow Anthropic's outbound addresses in it, or exempt `/mcp` from the rule. Anthropic lists them on its [IP addresses](https://platform.claude.com/docs/en/api/ip-addresses) page; today they are `160.79.104.0/21` and `153.61.208.0/20`. All Anthropic customers share these addresses, so allowing them doesn't replace the bearer token.
+
+### 2. Check the public address
+
+Run these two checks with your public address in place of `https://mcp.example.com`. If you can, run them from outside your home network, for example on a phone with Wi-Fi off: Anthropic warns that a name can resolve to a different address inside your network than outside it.
+
+1. Open `https://mcp.example.com/healthz` in a browser. It shows `{"status":"ok"}`.
+2. In a terminal, send a request without the token:
+
+   ```bash
+   curl -i -X POST https://mcp.example.com/mcp
+   ```
+
+   The first line of the answer shows `401`, for example `HTTP/1.1 401 Unauthorized` or `HTTP/2 401`: the request reached the server, which refuses it without the bearer token.
+
+If the second check answers `403` with `Invalid Host header`, **Allowed host names** is set and the request arrived with a host name that isn't on it. Set **Public URL** to this address, or make the proxy pass the `Host` header through. For any other answer, check the address and port the route forwards to, and that the container is running.
 
 ## Tools
 
@@ -733,7 +812,7 @@ These settings limit what an exposed server can do:
 - **Empty SSH fields**: no host tools and no shell.
 - **A strong bearer token**: generate it with `openssl rand -hex 32` and use it for this server only. The server refuses a token shorter than 32 characters.
 - **Authentication left on**: never set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` on a server the internet can reach. The Unraid template has no field for it.
-- **HTTPS in front**: the server itself speaks plain HTTP, so without HTTPS the token can be read on its way. Put HTTPS in front of the server before it leaves your LAN.
+- **HTTPS in front**: the server itself speaks plain HTTP, so without HTTPS the token can be read on its way. Put HTTPS in front of the server before it leaves your LAN; see [Connect from cloud clients](#connect-from-cloud-clients).
 
 Failed sign-ins are logged at `warn` level, so the default `info` log level includes them: one line for the first failure from an address in each 60-second window, then a summary ([Remote HTTP transport](#remote-http-transport) has the details). On Unraid, read them on the **Docker** tab: click the container's icon and choose **Logs**. Elsewhere, run `docker logs` with the container's name. Behind a reverse proxy or a tunnel, the logged address is the proxy's or the tunnel's; the first-failure line also shows the first 256 characters of any `X-Forwarded-For` value, marked unverified.
 
