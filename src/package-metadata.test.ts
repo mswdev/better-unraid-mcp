@@ -1,5 +1,10 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  RAW_MAIN_URL,
+  readManifestIconPath,
+  readRepositoryFile,
+  readRepositoryText,
+} from "./test-support.js";
 
 const PNG_SIGNATURE_HEX = "89504e470d0a1a0a";
 const PNG_SIGNATURE_LENGTH = 8;
@@ -9,26 +14,12 @@ const IHDR_COLOR_TYPE_OFFSET = 25;
 const COLOR_TYPE_RGBA = 6;
 const ICON_SIZE_PIXELS = 512;
 const REGISTRY_DESCRIPTION_MAX_LENGTH = 100;
-const RAW_MAIN_URL = "https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/";
-
-function readRepoFile(path: string): Buffer {
-  return readFileSync(new URL(`../${path}`, import.meta.url));
-}
-
-function readRepoText(path: string): string {
-  return readRepoFile(path).toString("utf8");
-}
-
-function readManifestIconPath(): string {
-  const manifest = JSON.parse(readRepoText("manifest.json")) as { icon: string };
-  return manifest.icon;
-}
 
 describe("package metadata", () => {
   it("points manifest.json at a 512x512 RGBA PNG", () => {
     const iconPath = readManifestIconPath();
 
-    const icon = readRepoFile(iconPath);
+    const icon = readRepositoryFile(iconPath);
 
     expect(icon.subarray(0, PNG_SIGNATURE_LENGTH).toString("hex")).toBe(PNG_SIGNATURE_HEX);
     expect(icon.readUInt32BE(IHDR_WIDTH_OFFSET)).toBe(ICON_SIZE_PIXELS);
@@ -39,7 +30,7 @@ describe("package metadata", () => {
   it("lists the same PNG in server.json with its size and a registry-length description", () => {
     const iconPath = readManifestIconPath();
 
-    const server = JSON.parse(readRepoText("server.json")) as {
+    const server = JSON.parse(readRepositoryText("server.json")) as {
       description: string;
       icons: unknown;
     };
@@ -57,7 +48,7 @@ describe("package metadata", () => {
   it("stages the manifest icon into the Claude Desktop bundle", () => {
     const iconPath = readManifestIconPath();
 
-    const buildScript = readRepoText("scripts/build-mcpb.mjs");
+    const buildScript = readRepositoryText("scripts/build-mcpb.mjs");
 
     expect(buildScript).toContain(`"${iconPath}"`);
   });

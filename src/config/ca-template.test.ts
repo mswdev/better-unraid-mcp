@@ -1,12 +1,11 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser, type Element, onWarningStopParsing } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
+import { REPOSITORY_ROOT, readRepositoryText } from "../test-support.js";
 import { ENV_VARIABLE_NAMES, loadEnv } from "./env.js";
 
-const REPOSITORY_ROOT = new URL("../../", import.meta.url);
 const TEMPLATE_PATH = "templates/better-unraid-mcp.xml";
 const PROFILE_PATH = "ca_profile.xml";
 const PUBLISHED_IMAGE = "ghcr.io/mswdev/better-unraid-mcp:latest";
@@ -98,10 +97,6 @@ interface TemplateConfig {
 
 const runFile = promisify(execFile);
 const STRICT_XML_PARSER = new DOMParser({ onError: onWarningStopParsing });
-
-function readRepositoryText(path: string): string {
-  return readFileSync(new URL(path, REPOSITORY_ROOT), "utf8");
-}
 
 function parseXml(text: string): Element {
   const root = STRICT_XML_PARSER.parseFromString(text, XML_MIME_TYPE).documentElement;
