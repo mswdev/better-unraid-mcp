@@ -737,7 +737,7 @@ These settings limit what an exposed server can do:
 - **Authentication left on**: never set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` on a server the internet can reach. The Unraid template has no field for it.
 - **HTTPS in front**: the server itself speaks plain HTTP, so without HTTPS the token can be read on its way. Put HTTPS in front of the server before it leaves your LAN.
 
-Failed sign-ins are logged at `warn` level, so the default `info` log level includes them: one line for the first failure from an address in each 60-second window, then a summary ([Remote HTTP transport](#remote-http-transport) has the details). On Unraid, read them on the **Docker** tab: click the container's icon and choose **Logs**. Elsewhere, run `docker logs` with the container's name. Behind a reverse proxy or a tunnel, the logged address is the proxy's or the tunnel's, not the client's.
+Failed sign-ins are logged at `warn` level, so the default `info` log level includes them: one line for the first failure from an address in each 60-second window, then a summary ([Remote HTTP transport](#remote-http-transport) has the details). On Unraid, read them on the **Docker** tab: click the container's icon and choose **Logs**. Elsewhere, run `docker logs` with the container's name. Behind a reverse proxy or a tunnel, the logged address is the proxy's or the tunnel's; the first-failure line also shows the first 256 characters of any `X-Forwarded-For` value, marked unverified.
 
 Unraid saves every value you enter in the template, including the API key, the bearer token and the SSH password, in the template file on the flash drive (`/boot/config/plugins/dockerMan/templates-user/my-Better-Unraid-MCP.xml`), so a copy of the flash drive holds them too.
 
