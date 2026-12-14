@@ -88,7 +88,11 @@ function buildRegistryOptions(env: Env, shared: SharedResources): RegistryOption
 }
 
 function buildAppDependencies(env: Env, logger: Logger): AppDependencies {
-  const feed = new SubscriptionFeed({ endpoint: env.UNRAID_API_URL, apiKey: env.UNRAID_API_KEY });
+  const feed = new SubscriptionFeed({
+    endpoint: env.UNRAID_API_URL,
+    apiKey: env.UNRAID_API_KEY,
+    allowSelfSigned: env.UNRAID_ALLOW_SELF_SIGNED,
+  });
   const liveStore = new LiveSnapshotStore();
   const history = env.MCP_METRICS_HISTORY ? new MetricsHistoryRecorder({ feed }) : null;
   history?.start();
