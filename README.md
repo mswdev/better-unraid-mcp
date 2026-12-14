@@ -43,7 +43,7 @@ The 67 tools cover most of what you would normally do over SSH or in the WebGUI:
 - Watch things live: WebSocket-fed resources for parity progress, Docker stats, system metrics (CPU, memory, network, temperature), UPS, array state, notifications, and log following (`unraid://live/*`, `unraid://logs/{path}`)
 - Reach the rest of the API with raw `graphql_query` and a confirm-gated `graphql_mutation` while dedicated tools catch up
 
-The tools are deliberately paranoid. A destructive tool refuses to run unless the request includes `confirm: true`, so a stray sentence in a chat can't stop your array. The operations that can really hurt (stopping the array, hard-killing a VM, rebooting the host) also need `acknowledge_risk: true`. If your client supports MCP elicitation, you get an interactive confirmation prompt instead. Every read works with a viewer-level API key, and `MCP_READ_ONLY=true` takes every state-changing tool out of the listing.
+The tools are deliberately paranoid. A destructive tool refuses to run unless the request includes `confirm: true`, so a stray sentence in a chat can't stop your array. The operations that can really hurt (stopping the array, hard-killing a VM, rebooting the host) also need `acknowledge_risk: true`. If your client supports MCP elicitation, you get an interactive confirmation prompt instead. Every read-only tool except `apikey_list` works with a viewer-level API key (`graphql_query` returns only what that key may read), and `MCP_READ_ONLY=true` takes every state-changing tool out of the listing.
 
 You can run it in one of two places. On your own computer, it starts with a single `npx` command and talks to Unraid's built-in GraphQL API with one API key, so you don't install anything on the Unraid server. Or [run it on your Unraid server](#run-it-on-your-unraid-server) as a container, which Unraid can start each time the array starts, and MCP clients on other computers can reach it over HTTP.
 
@@ -58,7 +58,7 @@ unraid-api apikey --create
 ```
 
 > [!IMPORTANT]
-> The key controls your server, so treat it like a password and give it the least privilege you need. A viewer-level key is enough for every read-only tool.
+> The key controls your server, so treat it like a password and give it the least privilege you need. A viewer-level key is enough for every read-only tool except `apikey_list`, because the VIEWER role can't read API keys.
 
 ### 2. Add the server to your MCP client
 
