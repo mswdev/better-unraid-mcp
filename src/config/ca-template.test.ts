@@ -26,6 +26,8 @@ const TAILSCALE_PREFIX = "TAILSCALE_";
 const TAILSCALE_ELEMENT_PREFIX = "Tailscale";
 const XML_MIME_TYPE = "text/xml";
 const XML_FILE_PATTERN = /\.xml$/i;
+const GIT_CHECKOUT_REQUIRED =
+  "This test lists the XML files git tracks, so it must run at the top of a git checkout of the repository";
 const RAW_DESCRIPTION_PATTERN = /\bDescription\s*=\s*(["'])(?<text>.*?)\1/gs;
 const RAW_PROSE_ELEMENT_PATTERN = /<(Overview|Requires)\b[^>]*>(?<text>.*?)<\/\1>/gs;
 const PROSE_ELEMENT_NAMES = ["Overview", "Requires"];
@@ -165,10 +167,21 @@ function readRawProse(text: string): string[] {
   return matches.map((match) => match.groups?.text ?? "");
 }
 
+async function readCheckoutPrefix(cwd: string): Promise<string> {
+  try {
+    const { stdout } = await runFile("git", ["rev-parse", "--show-prefix"], { cwd });
+    return stdout.trim();
+  } catch (error) {
+    throw new Error(GIT_CHECKOUT_REQUIRED, { cause: error });
+  }
+}
+
 async function listTrackedXmlFiles(): Promise<string[]> {
-  const { stdout } = await runFile("git", ["ls-files", "-z"], {
-    cwd: fileURLToPath(REPOSITORY_ROOT),
-  });
+  const cwd = fileURLToPath(REPOSITORY_ROOT);
+  if ((await readCheckoutPrefix(cwd)) !== "") {
+    throw new Error(GIT_CHECKOUT_REQUIRED);
+  }
+  const { stdout } = await runFile("git", ["ls-files", "-z"], { cwd });
   return stdout
     .split("\0")
     .filter((path) => XML_FILE_PATTERN.test(path))
