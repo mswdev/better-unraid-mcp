@@ -44,6 +44,7 @@ Never open this port to the internet without HTTPS in front of it.</Overview>
   <Config Name="SSH idle seconds" Target="UNRAID_SSH_IDLE_SECONDS" Default="90" Mode="" Description="Seconds without use before the SSH connection closes. It reconnects on the next request." Type="Variable" Display="advanced" Required="false" Mask="false">90</Config>
   <TailscaleStateDir>/data/.tailscale_state</TailscaleStateDir>
   <TailscaleUserspaceNetworking>true</TailscaleUserspaceNetworking>
+  <TailscaleHostname>better-unraid-mcp</TailscaleHostname>
   <TailscaleServe>serve</TailscaleServe>
   <TailscaleServePort>3000</TailscaleServePort>
   <TailscaleServeTarget>http://127.0.0.1</TailscaleServeTarget>
