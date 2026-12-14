@@ -77,7 +77,7 @@ claude mcp add better-unraid \
 <details>
 <summary><strong>Claude Desktop</strong></summary>
 
-Add an entry to the `mcpServers` object in your `claude_desktop_config.json`:
+In Claude Desktop, go to **Settings > Developer** and click **Edit Config**. Add an entry to the `mcpServers` object in `claude_desktop_config.json`:
 
 ```json
 {
@@ -93,6 +93,8 @@ Add an entry to the `mcpServers` object in your `claude_desktop_config.json`:
   }
 }
 ```
+
+Save the file and restart Claude Desktop.
 
 </details>
 
@@ -115,10 +117,14 @@ args = ["-y", "better-unraid-mcp@latest"]
 env = { UNRAID_API_URL = "https://tower.local/graphql", UNRAID_API_KEY = "your-api-key" }
 ```
 
+OpenAI's [MCP page](https://learn.chatgpt.com/docs/extend/mcp) says the ChatGPT desktop app, the Codex CLI and the IDE extension share this configuration, so you set the server up once for all three.
+
 </details>
 
 <details>
 <summary><strong>Gemini CLI</strong></summary>
+
+Google's [Gemini CLI README](https://github.com/google-gemini/gemini-cli#readme) says Gemini CLI is now designed for Gemini Code Assist Standard and Enterprise licenses and Code Assist for GitHub on Google Cloud, plus legacy paid API and Vertex keys, and that free individual access and Google AI Pro and Ultra moved to Antigravity CLI on June 18, 2026.
 
 Add an entry to the `mcpServers` object in `~/.gemini/settings.json`:
 
