@@ -16,6 +16,17 @@ const COLOR_TYPE_RGBA = 6;
 const ICON_SIZE_PIXELS = 512;
 const REGISTRY_DESCRIPTION_MAX_LENGTH = 100;
 const ICON_SOURCE_PATH = "assets/icon.svg";
+const BUILD_SCRIPT_PATH = "scripts/build-mcpb.mjs";
+const STAGED_ENTRIES_PATH = "scripts/mcpb-staged-entries.json";
+const STAGED_COPY_CALL = /cpSync\(entry, `\$\{STAGE\}\/\$\{entry\}`/u;
+
+function readStagedEntries(): string[] {
+  return JSON.parse(readRepositoryText(STAGED_ENTRIES_PATH)) as string[];
+}
+
+function isStagedBy(entry: string, path: string): boolean {
+  return path === entry || path.startsWith(`${entry}/`);
+}
 
 describe("package metadata", () => {
   it("points manifest.json at a 512x512 RGBA PNG", () => {
@@ -47,15 +58,21 @@ describe("package metadata", () => {
     expect(server.description.length).toBeLessThanOrEqual(REGISTRY_DESCRIPTION_MAX_LENGTH);
   });
 
-  it("stages the manifest icon into the Claude Desktop bundle", () => {
-    const iconPath = readManifestIconPath();
-
-    const buildScript = readRepositoryText("scripts/build-mcpb.mjs");
-
-    expect(buildScript).toContain(`"${iconPath}"`);
-  });
-
   it("keeps comments out of the icon source", () => {
     expect(readRepositoryText(ICON_SOURCE_PATH)).not.toContain(XML_COMMENT_START);
+  });
+});
+
+describe("Claude Desktop bundle", () => {
+  it("stages the manifest icon into the bundle", () => {
+    const iconPath = readManifestIconPath();
+
+    const stagedEntries = readStagedEntries();
+
+    expect(stagedEntries.some((entry) => isStagedBy(entry, iconPath))).toBe(true);
+  });
+
+  it("copies each staged entry to the same path inside the bundle", () => {
+    expect(readRepositoryText(BUILD_SCRIPT_PATH)).toMatch(STAGED_COPY_CALL);
   });
 });
