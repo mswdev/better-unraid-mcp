@@ -277,14 +277,7 @@ Those two checks show that the server is up, not that it can reach the Unraid AP
 docker exec -u node Better-Unraid-MCP node /app/dist/index.js doctor
 ```
 
-Then add the server to an MCP client on your computer with the URL and the bearer header. In Claude Code, for example:
-
-```bash
-claude mcp add --transport http better-unraid http://SERVER-IP:3737/mcp \
-  --header "Authorization: Bearer YOUR-TOKEN"
-```
-
-[Remote HTTP transport](#remote-http-transport) describes what the endpoint accepts. The connection is plain HTTP, so the token crosses your LAN unencrypted.
+To add the server to an MCP client, see [Remote HTTP transport](#remote-http-transport). The address is `http://SERVER-IP:3737/mcp`, and every request to it must carry the header `Authorization: Bearer YOUR-TOKEN`. The connection is plain HTTP, so the token crosses your LAN unencrypted.
 
 ### Host tools over SSH
 
