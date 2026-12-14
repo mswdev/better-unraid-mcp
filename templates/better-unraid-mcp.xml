@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Better-Unraid-MCP</Name>
+  <Repository>ghcr.io/mswdev/better-unraid-mcp:latest</Repository>
+  <Registry>https://github.com/mswdev/better-unraid-mcp/pkgs/container/better-unraid-mcp</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/mswdev/better-unraid-mcp/issues</Support>
+  <Project>https://github.com/mswdev/better-unraid-mcp</Project>
+  <Overview>Better Unraid MCP is an MCP server that lets AI assistants monitor and manage this Unraid server through its built-in API.
+
+It has no web page. MCP clients connect to http://SERVER-IP:PORT/mcp, where PORT is the MCP port below, and send the bearer token you set here.
+
+It needs Unraid 7.2 or newer and an Unraid API key, which you create under Settings, Management Access, API Keys.
+
+Destructive tools refuse to act until the request is confirmed. The AI assistant can confirm on its own, so you see a confirmation prompt only if your MCP client supports one and the assistant has not already confirmed. Set read-only mode to true to switch off every tool that can change the server.
+
+Never open this port to the internet without HTTPS in front of it.</Overview>
+  <Category>AI: Tools:System</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/templates/better-unraid-mcp.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/assets/icon.png</Icon>
+  <Requires>An Unraid API key, created under Settings, Management Access, API Keys.</Requires>
+  <MinVer>7.2.0</MinVer>
+  <Config Name="MCP port" Target="3000" Default="3737" Mode="tcp" Description="Port on this server that MCP clients connect to, at http://SERVER-IP:PORT/mcp." Type="Port" Display="always" Required="true" Mask="false">3737</Config>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/better-unraid-mcp" Mode="rw" Description="Folder for the app's data. The container keeps this folder owned by root on purpose and stores its own data in the server sub-folder." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/better-unraid-mcp</Config>
+  <Config Name="Unraid API URL" Target="UNRAID_API_URL" Default="" Mode="" Description="This server's address followed by /graphql. Never use localhost. If Use SSL/TLS is No, use http://SERVER-IP/graphql, for example http://192.168.1.10/graphql. If it is Yes, use https://SERVER-IP/graphql and set Allow self-signed certificate to true. If it is Strict, use the https address your browser shows for the web UI, such as one ending in myunraid.net, followed by /graphql, and leave Allow self-signed certificate false." Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Unraid API key" Target="UNRAID_API_KEY" Default="" Mode="" Description="Create a key under Settings, Management Access, API Keys. With read-only mode off, give it the Admin role so the tools can make changes such as starting or stopping the array. A Viewer key is enough when read-only mode is on." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Bearer token" Target="MCP_HTTP_BEARER_TOKEN" Default="" Mode="" Description="Clients must send this token to connect, and it must be at least 32 characters. Generate one in the Unraid terminal with openssl rand -hex 32." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Public URL" Target="MCP_PUBLIC_URL" Default="" Mode="" Description="Optional: the https address that cloud clients use, with /mcp straight after the host name, for example https://mcp.example.com/mcp. An address with a folder before /mcp, such as https://example.com/unraid/mcp, stops the container from starting. When Allowed host names is set, this host name is added to it. Leave empty if you connect only from your LAN." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Read-only mode" Target="MCP_READ_ONLY" Default="false|true" Mode="" Description="Set to true to remove every tool that can change the server. Reading files over SSH still works." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+  <Config Name="SSH host" Target="UNRAID_SSH_HOST" Default="" Mode="" Description="Optional: this server's LAN address, for example 192.168.1.10, to turn on the host tools. They also need an SSH password or key. The host tools log in as the SSH user, root by default, and can read any file on this server, even in read-only mode. With read-only mode off they can also run any command once the AI assistant confirms it." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SSH user" Target="UNRAID_SSH_USER" Default="root" Mode="" Description="User that the host tools log in as over SSH." Type="Variable" Display="always" Required="false" Mask="false">root</Config>
+  <Config Name="SSH password" Target="UNRAID_SSH_PASSWORD" Default="" Mode="" Description="Password of the SSH user. Leave empty if you use an SSH key instead." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Allow self-signed certificate" Target="UNRAID_ALLOW_SELF_SIGNED" Default="false|true" Mode="" Description="Set to true when the Unraid API URL uses https with this server's self-signed certificate, which is the case when Use SSL/TLS is Yes. Leave false when it is Strict." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+  <Config Name="Allowed host names" Target="MCP_HTTP_ALLOWED_HOSTS" Default="" Mode="" Description="Optional comma-separated host names that clients may use to reach the server, for example tower.local,192.168.1.10. Leave empty to accept any host name." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Stateful sessions" Target="MCP_HTTP_SESSIONS" Default="false|true" Mode="" Description="Set to true to give older, 2025-era MCP clients sessions, which they need for confirmation prompts and resource subscriptions." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Metrics history" Target="MCP_METRICS_HISTORY" Default="false|true" Mode="" Description="Set to true to keep 24 hours of CPU, memory and network history in memory for the metrics history tool. It is cleared when the container restarts." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Log level" Target="LOG_LEVEL" Default="info|debug|trace|warn|error|fatal|silent" Mode="" Description="How much the server writes to the container log. Leave it at info unless you are tracking down a problem." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+  <Config Name="SSH port" Target="UNRAID_SSH_PORT" Default="22" Mode="" Description="Port of this server's SSH service." Type="Variable" Display="advanced" Required="false" Mask="false">22</Config>
+  <Config Name="SSH key path" Target="UNRAID_SSH_KEY_PATH" Default="" Mode="" Description="Set to /ssh/private_key to log in with the key mapped in SSH key file. Leave empty to use the SSH password." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SSH key file" Target="/ssh/private_key" Default="" Mode="ro" Description="Optional: an SSH private key file on this server, mapped read-only to /ssh/private_key. Type the full path of the key file itself, because the folder picker cannot select files. If that path does not exist, Unraid creates a folder there and the server will not start while SSH host and SSH key path are set. The server runs as user ID 1000, so that user must be able to read the file." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SSH idle seconds" Target="UNRAID_SSH_IDLE_SECONDS" Default="90" Mode="" Description="Seconds without use before the SSH connection closes. It reconnects on the next request." Type="Variable" Display="advanced" Required="false" Mask="false">90</Config>
+  <TailscaleStateDir>/data/.tailscale_state</TailscaleStateDir>
+  <TailscaleUserspaceNetworking>true</TailscaleUserspaceNetworking>
+  <TailscaleHostname>better-unraid-mcp</TailscaleHostname>
+  <TailscaleServe>serve</TailscaleServe>
+  <TailscaleServePort>3000</TailscaleServePort>
+  <TailscaleServeTarget>http://127.0.0.1</TailscaleServeTarget>
+</Container>

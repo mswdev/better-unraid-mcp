@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Better Unraid MCP, candidate A: a speech bubble that holds three drive bays</title>
+  <path fill="#0284c7" d="M128 64H384A80 80 0 0 1 464 144V296A80 80 0 0 1 384 376H232L128 456V376A80 80 0 0 1 48 296V144A80 80 0 0 1 128 64Z"/>
+  <g fill="#f8fafc">
+    <rect x="112" y="108" width="288" height="56" rx="18"/>
+    <rect x="112" y="192" width="288" height="56" rx="18"/>
+    <rect x="112" y="276" width="288" height="56" rx="18"/>
+  </g>
+  <g fill="#059669">
+    <circle cx="364" cy="136" r="16"/>
+    <circle cx="364" cy="220" r="16"/>
+    <circle cx="364" cy="304" r="16"/>
+  </g>
+</svg>

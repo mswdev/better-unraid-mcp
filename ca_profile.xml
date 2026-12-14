@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>I'm Matt White, mswdev on GitHub. Here I publish Better Unraid MCP, an MCP server that lets AI assistants monitor and manage your Unraid server through its built-in API. For help or to report a problem, open an issue on its GitHub page.</Profile>
+  <Icon>https://raw.githubusercontent.com/mswdev/better-unraid-mcp/main/assets/icon.png</Icon>
+  <WebPage>https://github.com/mswdev</WebPage>
+  <Forum>https://github.com/mswdev/better-unraid-mcp/issues</Forum>
+</CommunityApplications>
