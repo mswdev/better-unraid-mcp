@@ -149,7 +149,7 @@ All of them run the same server, and none of them install anything on the Unraid
 | --- | --- |
 | Claude Desktop, one click | Download `better-unraid-mcp-<version>.mcpb` from the [latest release](https://github.com/mswdev/better-unraid-mcp/releases/latest) and open it. Claude Desktop asks for the URL and API key. |
 | Claude Code plugin marketplace | `claude plugin marketplace add mswdev/better-unraid-mcp`, then `claude plugin install better-unraid@better-unraid-mcp`. The plugin reads `UNRAID_API_URL` and `UNRAID_API_KEY` from your environment. |
-| Docker (remote HTTP transport) | `ghcr.io/mswdev/better-unraid-mcp`. See [Docker](#docker-http-transport). |
+| Docker (remote HTTP transport, or stdio) | `ghcr.io/mswdev/better-unraid-mcp`. See [Docker](#docker-http-transport). |
 | MCP Registry | Listed as `io.github.mswdev/better-unraid-mcp` for clients that browse the registry. |
 
 #### Cautious quickstart (read-only)
@@ -558,13 +558,14 @@ The limit is keyed on the address that connects to the server, so behind a rever
 
 ### Docker (HTTP transport)
 
-The image runs only the HTTP transport (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without an `MCP_HTTP_BEARER_TOKEN` of at least 32 characters:
+The image runs the HTTP transport by default (`MCP_TRANSPORT=http`, bound to `0.0.0.0:3000` inside the container) and, like the CLI, refuses to start without an `MCP_HTTP_BEARER_TOKEN` of at least 32 characters, unless the token is unset and `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`:
 
 ```yaml
 services:
   better-unraid-mcp:
     image: ghcr.io/mswdev/better-unraid-mcp:latest
     ports: ["127.0.0.1:3000:3000"]
+    volumes: ["./better-unraid-mcp:/data"]
     environment:
       UNRAID_API_URL: https://tower.local/graphql
       UNRAID_API_KEY: ${UNRAID_API_KEY}
@@ -575,6 +576,28 @@ services:
 ```
 
 Point your client at `http://<host>:3000/mcp` with `Authorization: Bearer <token>`, and put TLS in front before it leaves the LAN. Every release publishes multi-arch (amd64/arm64) images.
+
+The image's health check requests `GET /healthz` inside the container, on `MCP_HTTP_PORT` at the address the server binds (`127.0.0.1` when `MCP_HTTP_HOST` is `0.0.0.0`, `::` or blank). It ignores proxy variables such as `http_proxy`, and treats whitespace-only values as unset, as the server does. That endpoint needs no token and skips the `Host` allow-list, so the container reports healthy with `MCP_HTTP_ALLOWED_HOSTS` set or with `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`, and the checks add no failed sign-ins to the log. In stdio mode, which has no listener, the check passes without contacting anything.
+
+Map `/data` to a host folder (on Unraid, a folder under appdata) so its contents survive container updates; without a mapping it lives in the container and is lost when the container is recreated. The image sets `MCP_DATA_DIR=/data/server` as the server's data directory. The server stores nothing there yet. `MCP_DATA_DIR` must be a folder inside `/data`, written as an absolute path without links, empty parts, `.` or `..`. It may not be `/data` itself, a hidden folder directly in `/data` (such as `/data/.tailscale_state`) or anything under one, or the folder `TAILSCALE_STATE_DIR` names, a folder inside it or a folder containing it. Otherwise the container refuses to start before it creates any folder or gives anything to the server, so a link left in the mapped folder, such as a `/data/server` that points to `/data/.tailscale_state` or `/etc`, can neither make the container give that folder to the server nor make it create folders where the link leads.
+
+On every start the container keeps the folder mapped at `/data` itself, not its contents, owned by root and writable only by root. With Unraid's Tailscale option on, root keeps Tailscale's state in `/data/.tailscale_state`, and anyone who can write to `/data` could rename or replace that folder. So if the mapped folder is not owned by `root:root` (it belongs to another user, such as uid 1000, or to root with another group) or is writable by group or others, such as mode 0777, the container changes it to `root:root` and removes the group and other write permission (0777 becomes 0755). A folder that is already `root:root` and writable only by root is left alone. ACLs on the mapped folder are not removed. If the Tailscale state folder in `/data`, or the one `TAILSCALE_STATE_DIR` names, is not owned by root or is writable by anyone but root (for example through an inherited ACL, or because uid 1000 created it), the container refuses to start. State the hook keeps elsewhere is not checked.
+
+The container starts as root for two reasons. Unraid's Tailscale option runs a hook that must start as root; with that option on, `tailscaled` keeps running as root beside the server. And the entrypoint needs root to secure `/data`, to create `MCP_DATA_DIR` if it is missing, and to give that one directory, not its contents or its parent, to the unprivileged `node` user (uid 1000). It then runs the server as `node`. The application files under `/app` belong to root, so the server can read and run them but not change them. `docker run --user <uid>:<gid>` with a non-root uid still works: the server runs as that user, and the entrypoint changes nothing, neither `/data` nor the data directory, and checks neither `MCP_DATA_DIR` nor the Tailscale state folder, so keep the mapped `/data` folder root-owned and not writable by that user yourself. With a non-root uid, Unraid's Tailscale option does not start, because its hook needs root. With `--user 0` or `--user root` the entrypoint behaves as it does by default and still runs the server as `node`.
+
+The default root start needs three of Docker's default capabilities: `SETUID` and `SETGID` to switch to `node`, and `CHOWN` when the mapped `/data` or `MCP_DATA_DIR` has the wrong owner. With `cap_drop: [ALL]`, either add back `cap_add: [CHOWN, SETUID, SETGID]`, or run with `user: "1000:1000"`. With `user`, the entrypoint neither secures `/data` nor hands over `MCP_DATA_DIR`, so keep the mapped folder root-owned yourself, and Unraid's Tailscale option does not start.
+
+Once the server has logged that it is ready, `docker stop`'s SIGTERM makes it answer new tool calls with an error saying it is shutting down, wait for running calls to finish and their results to be sent, close its connections and exit 0, all within 5 seconds and so inside Docker's default 10-second grace period. A call still running after 5 seconds is cut off, and the server exits 1.
+
+To run the image as a local stdio server instead, set `MCP_TRANSPORT=stdio` and keep stdin open with `-i`. Stdio mode needs no bearer token:
+
+```bash
+docker run -i --rm \
+  -e MCP_TRANSPORT=stdio \
+  -e UNRAID_API_URL=https://tower.local/graphql \
+  -e UNRAID_API_KEY=your-api-key \
+  ghcr.io/mswdev/better-unraid-mcp:latest
+```
 
 ## Security
 

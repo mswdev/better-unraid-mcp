@@ -201,7 +201,11 @@ export class SshShellExecutor implements ShellExecutor {
     this.idleTimer.unref?.();
   }
 
-  /** Closes the idle connection; the next call reconnects lazily. */
+  close(): void {
+    this.clearIdleTimer();
+    this.disconnectIdle();
+  }
+
   private disconnectIdle(): void {
     this.connection?.end();
     this.connection = null;

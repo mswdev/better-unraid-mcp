@@ -3,6 +3,7 @@ import { Duplex } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ToolCallTracker } from "../ToolCallTracker.js";
 import { AuthFailureTracker } from "./AuthFailureTracker.js";
 import { AUTH_FAILURE_SWEEP_INTERVAL_MS, AUTH_FAILURE_WINDOW_MS } from "./auth-failure-limits.js";
 import {
@@ -18,7 +19,12 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   SessionStore,
 } from "./http-sessions.js";
-import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
+import {
+  createSlowToolServer,
+  SLOW_TOOL_NAME,
+  SLOW_TOOL_OUTPUT,
+  waitSeveralTurns,
+} from "./test-support.js";
 
 /** Builds a fake IncomingMessage that yields `body` as a single chunk. */
 function fakeRequest(
@@ -845,6 +851,34 @@ describe("startHttp", () => {
     const noCloseHandle = await startHttp({ ...options, logger }, noCloseFactory);
     await expect(noCloseHandle.close()).resolves.toBeUndefined();
   });
+
+  it("stops listening and then drops the connections still open so handle.close() can finish", async () => {
+    const calls: string[] = [];
+    let finishClose: ((error?: Error) => void) | undefined;
+    const factory: HttpServerFactory = () => ({
+      on() {
+        return this;
+      },
+      listen(_port, _host, onListening) {
+        onListening();
+        return this;
+      },
+      close(callback) {
+        calls.push("close");
+        finishClose = callback;
+        return this;
+      },
+      closeAllConnections() {
+        calls.push("closeAllConnections");
+        finishClose?.();
+      },
+    });
+    const handle = await startHttp(options, factory);
+
+    await handle.close();
+
+    expect(calls).toEqual(["close", "closeAllConnections"]);
+  });
 });
 
 describe("routeRequest Host guard and modern/legacy separation", () => {
@@ -1545,5 +1579,92 @@ describe("routeRequest slow tool calls", () => {
 
     expect(keepAlive.isArmed).toBe(true);
     expect(keepAlive.hasRef).toBe(false);
+  });
+});
+
+function toolCallBody(method: string) {
+  return { jsonrpc: "2.0", id: 1, method, params: { name: "array_status", arguments: {} } };
+}
+
+function recordingToolCalls() {
+  const tracked: Array<Promise<unknown>> = [];
+  const toolCalls: Pick<ToolCallTracker, "track"> = {
+    track: <Result>(work: () => Result | Promise<Result>) => {
+      const running = Promise.resolve(work());
+      tracked.push(running);
+      return running;
+    },
+  };
+  return { toolCalls, tracked };
+}
+
+function closableResponse(isClosed: boolean) {
+  const { response } = fakeResponse();
+  const closeListeners: Array<() => void> = [];
+  Object.assign(response, {
+    closed: isClosed,
+    once(event: string, listener: () => void) {
+      if (event === "close") {
+        closeListeners.push(listener);
+      }
+      return this;
+    },
+  });
+  const close = () => {
+    for (const listener of closeListeners) {
+      listener();
+    }
+  };
+  return { response, close };
+}
+
+describe("routeRequest tool call counting", () => {
+  it("counts a tools/call POST until its response closes", async () => {
+    const { toolCalls, tracked } = recordingToolCalls();
+    const exchange = closableResponse(false);
+    const request = fakeRequest("POST", "/mcp", JSON.stringify(toolCallBody("tools/call")));
+    await routeRequest(request, exchange.response, { ...options, toolCalls });
+    let isCounted = true;
+    const counted = Promise.all(tracked).then(() => {
+      isCounted = false;
+    });
+
+    await waitSeveralTurns();
+    const isCountedBeforeClose = isCounted;
+    exchange.close();
+    await counted;
+
+    expect(tracked).toHaveLength(1);
+    expect(isCountedBeforeClose).toBe(true);
+    expect(isCounted).toBe(false);
+  });
+
+  it.each([
+    { label: "subscriptions/listen", body: JSON.stringify(toolCallBody("subscriptions/listen")) },
+    { label: "tools/list", body: JSON.stringify(toolCallBody("tools/list")) },
+    { label: "a batch holding a tools/call", body: JSON.stringify([toolCallBody("tools/call")]) },
+    { label: "a bare string", body: JSON.stringify("tools/call") },
+    { label: "null", body: "null" },
+    { label: "an empty body", body: undefined },
+  ])("does not count $label", async ({ body }) => {
+    const { toolCalls, tracked } = recordingToolCalls();
+    const exchange = closableResponse(false);
+
+    await routeRequest(fakeRequest("POST", "/mcp", body), exchange.response, {
+      ...options,
+      toolCalls,
+    });
+
+    expect(tracked).toHaveLength(0);
+  });
+
+  it("does not count a tools/call whose response has already closed", async () => {
+    const { toolCalls, tracked } = recordingToolCalls();
+    const exchange = closableResponse(true);
+    const request = fakeRequest("POST", "/mcp", JSON.stringify(toolCallBody("tools/call")));
+
+    await routeRequest(request, exchange.response, { ...options, toolCalls });
+
+    expect(tracked).toHaveLength(0);
   });
 });

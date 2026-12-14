@@ -1,18 +1,28 @@
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GraphQLExecutor } from "../graphql/client.js";
 import { LiveSnapshotStore } from "../graphql/live-store.js";
 import type { FeedHandlers, SubscriptionFeed } from "../graphql/subscription-feed.js";
 import { LiveResourceHub } from "../resources/live-resources.js";
 import { buildServer } from "../server.js";
+import { ToolCallTracker } from "../ToolCallTracker.js";
 import { RequestStateStore } from "../tools/_shared/confirmation/request-state.js";
 import { clearSecretValues, registerSecretValues } from "../tools/_shared/redact.js";
 import { AuthFailureTracker } from "./AuthFailureTracker.js";
-import { startHttp } from "./http.js";
+import { type HttpTransportOptions, startHttp } from "./http.js";
 import { SessionStore } from "./http-sessions.js";
-import { createSlowToolServer, SLOW_TOOL_NAME, SLOW_TOOL_OUTPUT } from "./test-support.js";
+import {
+  createHeldTool,
+  createSlowToolServer,
+  HELD_TOOL_NAME,
+  SLOW_TOOL_NAME,
+  SLOW_TOOL_OUTPUT,
+  waitSeveralTurns,
+  watchSettled,
+} from "./test-support.js";
 
 const noopLogger = {
   info() {},
@@ -75,64 +85,68 @@ type HarnessOptions = {
   allowedHosts?: string[];
   bearerToken?: string;
   now?: () => number;
+  toolCalls?: ToolCallTracker;
+  registerExtraTools?: (server: McpServer) => void;
 };
 
-async function startRealHttpHarness(options: HarnessOptions = {}) {
+const LIVE_STORE_NOW_MS = 1_000;
+const ANY_FREE_PORT = 0;
+
+function buildHarnessServers(options: HarnessOptions) {
   const { feed, subs } = fakeFeed();
   const { client, calls } = fakeGraphql();
-  const liveStore = new LiveSnapshotStore(() => 1_000);
+  const liveStore = new LiveSnapshotStore(() => LIVE_STORE_NOW_MS);
   const liveHub = new LiveResourceHub({ feed, store: liveStore });
-  const requestStateStore = new RequestStateStore({
-    key: "0123456789abcdef0123456789abcdef",
-  });
-
-  const makeRegistry = (era?: "legacy" | "modern") => ({
-    client,
-    shell: null,
-    readOnly: false,
-    schemaApiVersion: "4.37.0",
-    history: null,
-    feed,
-    liveStore,
-    liveHub,
-    requestStateStore,
-    era,
-    forwardModernNotifications: false,
-  });
-
-  const sessionStore = options.sessions
-    ? new SessionStore({
-        buildServer: () => buildServer(makeRegistry("legacy")),
-        logger: noopLogger,
-      })
-    : undefined;
-
-  let nodeServer: HttpServer | undefined;
-  const handle = await startHttp(
-    {
-      buildServer: (ctx) => buildServer(makeRegistry(ctx?.era)),
-      port: 0,
-      host: "127.0.0.1",
-      allowedHosts: options.allowedHosts,
-      bearerToken: options.bearerToken,
-      authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
-      sessionStore,
+  const requestStateStore = new RequestStateStore({ key: "0123456789abcdef0123456789abcdef" });
+  const build = (era?: "legacy" | "modern") => {
+    const server = buildServer({
+      client,
+      shell: null,
+      readOnly: false,
+      schemaApiVersion: "4.37.0",
+      history: null,
+      feed,
+      liveStore,
       liveHub,
-      logger: noopLogger,
-    },
-    (listener) => {
-      nodeServer = createServer(listener);
-      return nodeServer;
-    },
-  );
-  return {
-    baseUrl: mcpUrlOf(nodeServer),
-    subs,
-    calls,
-    liveStore,
-    sessionStore,
-    close: handle.close,
+      requestStateStore,
+      era,
+      forwardModernNotifications: false,
+      toolCalls: options.toolCalls,
+    });
+    options.registerExtraTools?.(server);
+    return server;
   };
+  return { build, subs, calls, liveStore, liveHub };
+}
+
+async function listenOnRealSocket(httpOptions: HttpTransportOptions) {
+  let nodeServer: HttpServer | undefined;
+  const handle = await startHttp(httpOptions, (listener) => {
+    nodeServer = createServer(listener);
+    return nodeServer;
+  });
+  return { baseUrl: mcpUrlOf(nodeServer), close: handle.close };
+}
+
+async function startRealHttpHarness(options: HarnessOptions = {}) {
+  const servers = buildHarnessServers(options);
+  const sessionStore = options.sessions
+    ? new SessionStore({ buildServer: () => servers.build("legacy"), logger: noopLogger })
+    : undefined;
+  const listening = await listenOnRealSocket({
+    buildServer: (ctx) => servers.build(ctx?.era),
+    port: ANY_FREE_PORT,
+    host: "127.0.0.1",
+    allowedHosts: options.allowedHosts,
+    bearerToken: options.bearerToken,
+    authFailures: new AuthFailureTracker({ logger: noopLogger, now: options.now ?? Date.now }),
+    sessionStore,
+    liveHub: servers.liveHub,
+    toolCalls: options.toolCalls,
+    logger: noopLogger,
+  });
+  const { subs, calls, liveStore } = servers;
+  return { ...listening, subs, calls, liveStore, sessionStore };
 }
 
 function modernHeaders(extra: Record<string, string> = {}) {
@@ -764,4 +778,112 @@ describe("HTTP slow tool calls", () => {
       await harness.close();
     }
   });
+
+  it("closes while a 2025-era tool call on the stateless endpoint is still streaming", async () => {
+    const harness = await startSlowToolHarness();
+    const response = await postLegacySlowToolCall(harness.baseUrl);
+    await harness.slow.started.promise;
+    await harness.nextKeepAlive();
+
+    await harness.close();
+
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    await expect(response.text()).rejects.toThrow();
+  });
+});
+
+function postLegacySlowToolCall(baseUrl: URL): Promise<Response> {
+  return fetch(baseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: SLOW_TOOL_NAME, arguments: {} },
+    }),
+  });
+}
+
+describe("HTTP handle close order", () => {
+  it("ends an open subscriptions/listen stream with its final result when the handle closes", async () => {
+    const server = await startRealHttpHarness();
+    const response = await fetch(server.baseUrl, {
+      method: "POST",
+      headers: modernHeaders({ "mcp-method": "subscriptions/listen" }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "subscriptions/listen",
+        params: {
+          _meta: modernMeta(),
+          notifications: { resourceSubscriptions: ["unraid://live/array"] },
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(server.subs).toHaveLength(1));
+
+    await server.close();
+
+    const message = await readJsonRpcMessage(response);
+    expect(message.result).toMatchObject({ resultType: "complete" });
+  });
+});
+
+const LARGE_RESULT_CHARS = 2_000_000;
+
+type DrainingCall = {
+  toolCalls: ToolCallTracker;
+  large: ReturnType<typeof createHeldTool>;
+  close: () => Promise<void>;
+};
+
+async function drainThenCloseDuringCall(call: DrainingCall, client: Client) {
+  const pending = client.callTool({ name: HELD_TOOL_NAME, arguments: {} });
+  await call.large.started.promise;
+  const draining = watchSettled(call.toolCalls.drain());
+  await waitSeveralTurns();
+  const isDrainedWhileRunning = draining.isSettled();
+  call.large.release.resolve();
+  await draining.settled;
+  await call.close();
+  return { result: await pending, isDrainedWhileRunning };
+}
+
+describe("HTTP shutdown drain", () => {
+  it.each([
+    { label: "a 2026-07-28 client", sessions: false, negotiation: { mode: "auto" as const } },
+    {
+      label: "a 2025-era client on the stateless endpoint",
+      sessions: false,
+      negotiation: undefined,
+    },
+    { label: "a 2025-era client in a session", sessions: true, negotiation: undefined },
+  ])(
+    "delivers a large result to $label when the server drains and then closes",
+    async ({ sessions, negotiation }) => {
+      const toolCalls = new ToolCallTracker();
+      const large = createHeldTool("x".repeat(LARGE_RESULT_CHARS));
+      const harness = await startRealHttpHarness({
+        sessions,
+        toolCalls,
+        registerExtraTools: large.register,
+      });
+      const client = new Client(
+        { name: "draining-client", version: "1.0.0" },
+        negotiation ? { versionNegotiation: negotiation } : undefined,
+      );
+      await client.connect(new StreamableHTTPClientTransport(harness.baseUrl));
+
+      const { result, isDrainedWhileRunning } = await drainThenCloseDuringCall(
+        { toolCalls, large, close: harness.close },
+        client,
+      );
+
+      const content = result.content as Array<{ type: string; text: string }>;
+      expect(isDrainedWhileRunning).toBe(false);
+      expect(content[0].text).toHaveLength(LARGE_RESULT_CHARS);
+      await client.close();
+    },
+  );
 });
