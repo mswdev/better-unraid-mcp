@@ -771,7 +771,7 @@ Yes. Set `MCP_READ_ONLY=true` and use a VIEWER-role API key, and nothing in the 
 
 ### Does the AI get SSH or root access to my server?
 
-Not unless you turn it on. By default the server only calls the Unraid GraphQL API, with whatever permissions your API key has. SSH is optional: setting `UNRAID_SSH_HOST` turns on the tools marked SSH in the [tool list](#tools), such as ZFS, SMART reports, flash backup, User Scripts, file reads, and one-off commands.
+Not over SSH unless you turn it on. By default the server only calls the Unraid GraphQL API, with whatever permissions your API key has; with an ADMIN key and full control, that includes installing plugins, which run code as root (see [Security](#security)). SSH is optional: setting `UNRAID_SSH_HOST` turns on the tools marked SSH in the [tool list](#tools), such as ZFS, SMART reports, flash backup, User Scripts, file reads, and one-off commands.
 
 ## Development
 
