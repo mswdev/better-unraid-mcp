@@ -238,7 +238,7 @@ These are the fields the template always shows, in its order. The ones under **S
 | **Unraid API key** | The key from step 1. |
 | **Bearer token** | The token from step 2. It must be at least 32 characters. |
 | **Public URL** | Leave empty while you connect only from your LAN. Once HTTPS is in front of the server for cloud clients, enter the `https://` address they use, with `/mcp` straight after the host name, such as `https://mcp.example.com/mcp`. An `http://` address, or one with a folder before `/mcp` such as `https://example.com/unraid/mcp`, stops the container from starting. When **Allowed host names** is set, this host name is added to it. |
-| **Read-only mode** | `false` (the default) lets the assistant change things, with every destructive tool behind its confirmation. `true` removes every tool that can change the server. |
+| **Read-only mode** | `false` (the default) lets the assistant change things. Destructive tools refuse to act until the request is confirmed, and the assistant can confirm on its own. `true` removes every tool that can change the server; reading files over SSH still works. |
 | **SSH host** | Leave empty unless you want the host tools. See [Host tools over SSH](#host-tools-over-ssh). |
 | **SSH user** | Keep `root`. |
 | **SSH password** | Leave empty unless you fill in **SSH host**. |
