@@ -318,6 +318,7 @@ describe("docker/entrypoint.sh", () => {
     it.each([
       { stateDir: "/data/ts", dataDir: "/data/ts" },
       { stateDir: "/data/ts/", dataDir: "/data/ts" },
+      { stateDir: "/data/ts/", dataDir: "/data/ts/server" },
       { stateDir: "/data/ts", dataDir: "/data/ts/" },
       { stateDir: "/data/ts", dataDir: "/data/ts/server" },
       { stateDir: "/data/server/ts", dataDir: "/data/server" },
