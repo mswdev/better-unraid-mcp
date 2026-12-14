@@ -317,6 +317,7 @@ Pick a route. Each one ends with the [two checks](#2-check-the-public-address) i
 
 - [A reverse proxy with your own domain](#a-reverse-proxy-with-your-own-domain), if your router has a public IPv4 address and can forward port 443.
 - [Cloudflare Tunnel](#cloudflare-tunnel), if your domain is on Cloudflare. You forward no ports.
+- [Tailscale Funnel](#tailscale-funnel), through Unraid's **Use Tailscale** option, if you have a Tailscale account. You need no domain and forward no ports.
 
 #### The Public URL field
 
@@ -382,6 +383,27 @@ You need a Cloudflare account and a domain on Cloudflare. The connector, `cloudf
 6. Run the [two checks](#2-check-the-public-address).
 
 Cloudflare applies its WAF, bot protection and DDoS protection to traffic through a tunnel. If one of them answers Claude with `403`, allow Anthropic's outbound addresses as described at the end of [the reverse proxy route](#a-reverse-proxy-with-your-own-domain). Cloudflare also documents that a tunnel buffers a response unless it has the header `Content-Type: text/event-stream`, and that it answers with error 524 when the server "did not provide an HTTP response" within its 125-second Proxy Read Timeout. The server sends its answers to MCP requests as `text/event-stream`, and a slow call's answer begins with the first keep-alive, 25 seconds in. If **Allowed host names** is set and `/mcp` answers `403` with `Invalid Host header`, set the route's **HTTP Host Header** to your public host name.
+
+#### Tailscale Funnel
+
+Unraid's **Use Tailscale** option adds the container to your tailnet as a device of its own, and Tailscale Funnel publishes it at `https://better-unraid-mcp.TAILNET.ts.net`, where `TAILNET.ts.net` is your tailnet's DNS name. You need a Tailscale account, but no domain, and you forward no ports. Tailscale describes Funnel as beta and says Funnel traffic "is subject to non-configurable bandwidth limits", without publishing the limits.
+
+1. Prepare your tailnet in the Tailscale admin console. On the **DNS** page, make sure MagicDNS is on, and under **HTTPS Certificates** select **Enable HTTPS**. The same page shows your tailnet DNS name, such as `tail1234.ts.net`. Then, on the **Access controls** page, expand the Funnel section and select **Add Funnel to policy**.
+2. When you fill in the template ([step 4](#4-fill-in-the-template)), switch **Use Tailscale** on before the first **Apply**. The template fills in the Tailscale fields; check them:
+   - **Tailscale Hostname**: `better-unraid-mcp`. It must be unique in your tailnet.
+   - **Tailscale Userspace Networking**: **Enabled**. Unraid's documentation says that on the default bridge network the container's original address stays reachable only with it enabled, so clients on your LAN keep using `http://SERVER-IP:3737/mcp`.
+   - **Tailscale Serve**: change **Serve** to **Funnel**. With Serve, the value the template selects, only devices in your tailnet can reach the server.
+3. Set **Public URL** to `https://better-unraid-mcp.TAILNET.ts.net/mcp` and click **Apply**.
+4. Open the container's **Logs** (click its icon on the **Docker** tab), open the link after **To authenticate, visit**, sign in to Tailscale and approve the container. The server doesn't start until you do.
+5. Tailscale says the public DNS record can take up to 10 minutes to appear. Then run the [two checks](#2-check-the-public-address) with `https://better-unraid-mcp.TAILNET.ts.net`.
+
+Keep in mind:
+
+- **Switch Use Tailscale on at the first Apply.** Unraid keeps the template's Tailscale settings only when **Use Tailscale** is on as you click **Apply**; if you install without it, it keeps only **Tailscale State Directory**. To turn Tailscale on later, edit the container, switch **Use Tailscale** on, and set **Tailscale Hostname** to `better-unraid-mcp`, **Tailscale Userspace Networking** to **Enabled** and **Tailscale Serve** to **Funnel**. Then switch **Tailscale Show Advanced Settings** on, set **Tailscale Serve Port** to `3000` (the port inside the container, not 3737) and **Tailscale Serve Target** to `http://127.0.0.1`, and check that **Tailscale State Directory** reads `/data/.tailscale_state`.
+- **Port 443 only.** Funnel can also listen on ports 8443 and 10000, but Claude connects only on 443. Leave **Tailscale Serve Protocol Port** empty, which means 443.
+- **Allowed host names.** Funnel passes the `ts.net` host name on to the server. If you set **Allowed host names**, it must include that name; with **Public URL** set to the `ts.net` address, the server adds it for you.
+- **The name becomes public.** Once the container uses HTTPS, its name, `better-unraid-mcp.TAILNET.ts.net`, is in the public Certificate Transparency log, which anyone can read. Tailscale documents this on its HTTPS page.
+- **State folder.** Leave **Tailscale State Directory** at `/data/.tailscale_state`. The container refuses to start if the state folder is inside the `server` sub-folder, or if it isn't owned by root or is writable by anyone but root.
 
 ### 2. Check the public address
 
