@@ -1,5 +1,7 @@
+import { EventEmitter } from "node:events";
+import https, { type RequestOptions } from "node:https";
 import { createClient, GRAPHQL_TRANSPORT_WS_PROTOCOL } from "graphql-ws";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, type ClientOptions as WsClientOptions } from "ws";
 import {
   SelfSignedWebSocket,
@@ -27,6 +29,22 @@ function recordingWebSocketBase() {
   return { Base: RecordingWebSocket, constructions };
 }
 
+class UnsentHttpsRequest extends EventEmitter {
+  end(): void {}
+}
+
+const realHttpsRequest = https.request;
+
+function recordHttpsRequests(): RequestOptions[] {
+  const requests: RequestOptions[] = [];
+  const recordingRequest = (options: RequestOptions) => {
+    requests.push(options);
+    return new UnsentHttpsRequest();
+  };
+  Object.assign(https, { request: recordingRequest });
+  return requests;
+}
+
 describe("selfSignedWebSocketFrom", () => {
   it("opens each socket at the given address and subprotocol with certificate verification off", () => {
     const { Base, constructions } = recordingWebSocketBase();
@@ -46,6 +64,20 @@ describe("selfSignedWebSocketFrom", () => {
 });
 
 describe("SelfSignedWebSocket", () => {
+  afterEach(() => {
+    Object.assign(https, { request: realHttpsRequest });
+  });
+
+  it("asks ws for a TLS request that skips certificate verification", () => {
+    const requests = recordHttpsRequests();
+
+    new SelfSignedWebSocket("wss://tower.local/graphql", GRAPHQL_TRANSPORT_WS_PROTOCOL);
+
+    expect(requests).toEqual([
+      expect.objectContaining({ host: "tower.local", rejectUnauthorized: false }),
+    ]);
+  });
+
   it("extends the ws WebSocket", () => {
     expect(SelfSignedWebSocket.prototype).toBeInstanceOf(WebSocket);
   });
