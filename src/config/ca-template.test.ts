@@ -81,6 +81,8 @@ const PROFILE_DONATION_ELEMENTS = ["DonateLink", "DonateText"];
 const EXTRA_DOCKER_ARGUMENT_ELEMENTS = ["ExtraParams", "PostArgs"];
 const API_URL_SSL_SETTINGS = ["is No", "is Yes", "is Strict"];
 const SSH_HOST_WARNINGS = ["root", "any file", "even in read-only mode", "any command"];
+const PUBLIC_URL_EXAMPLE = "https://mcp.example.com/mcp";
+const PUBLIC_URL_FOLDER_EXAMPLE = "https://example.com/unraid/mcp";
 const REQUIRED_SOURCE = {
   UNRAID_API_URL: "https://unraid.invalid/graphql",
   UNRAID_API_KEY: "dummy-api-key",
@@ -358,6 +360,17 @@ describe("Community Applications field descriptions", () => {
       expect(findVariable("UNRAID_SSH_HOST")?.description).toContain(warning);
     },
   );
+
+  it("gives a public URL example the server accepts and a folder example it refuses", () => {
+    const description = findVariable("MCP_PUBLIC_URL")?.description;
+
+    expect(description).toContain(PUBLIC_URL_EXAMPLE);
+    expect(description).toContain(PUBLIC_URL_FOLDER_EXAMPLE);
+    expect(() => loadEnv({ ...REQUIRED_SOURCE, MCP_PUBLIC_URL: PUBLIC_URL_EXAMPLE })).not.toThrow();
+    expect(() =>
+      loadEnv({ ...REQUIRED_SOURCE, MCP_PUBLIC_URL: PUBLIC_URL_FOLDER_EXAMPLE }),
+    ).toThrow();
+  });
 });
 
 describe("Community Applications template overview", () => {
