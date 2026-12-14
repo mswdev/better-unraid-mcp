@@ -62,7 +62,7 @@ unraid-api apikey --create
 
 ### 2. Add the server to your MCP client
 
-Open the entry for your client. Its first part starts the server on your computer with `npx`, using the API key from step 1. Its second part is for a server you [run on your Unraid server](#run-it-on-your-unraid-server): it connects to the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up (`https://mcp.example.com/mcp` in the examples), and sends the [bearer token](#2-generate-a-bearer-token) where the examples say `your-bearer-token`. The documentation of these clients doesn't say whether they send that header to a plain-http address on your LAN, such as `http://SERVER-IP:3737/mcp`, so no entry uses one.
+Open the entry for your client. Its first part starts the server on your computer with `npx`, using the API key from step 1. Its second part is for a server you [run on your Unraid server](#run-it-on-your-unraid-server): it connects to the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up (`https://mcp.example.com/mcp` in the examples), and sends the [bearer token](#2-generate-a-bearer-token) in the header `Authorization: Bearer your-bearer-token`, with your token in place of `your-bearer-token`. The documentation of these clients doesn't say whether they send that header to a plain-http address on your LAN, such as `http://SERVER-IP:3737/mcp`, so no entry uses one.
 
 <details open>
 <summary><strong>Claude Code</strong></summary>
