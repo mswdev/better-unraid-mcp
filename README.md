@@ -738,7 +738,7 @@ Anyone who can reach the server's address and has the bearer token can use every
 These settings limit what an exposed server can do:
 
 - **Read-only mode** (`MCP_READ_ONLY=true`): the tools that can change the server aren't offered at all.
-- **A VIEWER API key**: the Unraid API refuses changes, whatever the server asks for.
+- **A VIEWER API key**: Unraid gives this role read access only. Unraid API versions before 4.37.4 still let a read-only key write notifications and change the UPS shutdown settings. The first line the [doctor](#3-verify-your-setup) prints shows your API version.
 - **Empty SSH fields**: no host tools and no shell.
 - **A strong bearer token**: generate it with `openssl rand -hex 32` and use it for this server only. The server refuses a token shorter than 32 characters.
 - **Authentication left on**: never set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` on a server the internet can reach. The Unraid template has no field for it.
