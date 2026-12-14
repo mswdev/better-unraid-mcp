@@ -62,8 +62,12 @@ unraid-api apikey --create
 
 ### 2. Add the server to your MCP client
 
+Open the entry for your client. Its first part starts the server on your computer with `npx`, using the API key from step 1. Its second part is for a server you [run on your Unraid server](#run-it-on-your-unraid-server): it connects to the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up (`https://mcp.example.com/mcp` in the examples), and sends the [bearer token](#2-generate-a-bearer-token) where the examples say `your-bearer-token`. The documentation of these clients doesn't say whether they send that header to a plain-http address on your LAN, such as `http://SERVER-IP:3737/mcp`, so no entry uses one.
+
 <details open>
 <summary><strong>Claude Code</strong></summary>
+
+To start the server on your computer:
 
 ```bash
 claude mcp add better-unraid \
@@ -72,12 +76,21 @@ claude mcp add better-unraid \
   -- npx -y better-unraid-mcp@latest
 ```
 
+To connect to a server on Unraid:
+
+```bash
+claude mcp add --transport http better-unraid https://mcp.example.com/mcp \
+  --header "Authorization: Bearer your-bearer-token"
+```
+
+Both commands add the server to the project in the current folder only. To have it in every project, add `--scope user` straight after `claude mcp add`.
+
 </details>
 
 <details>
 <summary><strong>Claude Desktop</strong></summary>
 
-In Claude Desktop, go to **Settings > Developer** and click **Edit Config**. Add an entry to the `mcpServers` object in `claude_desktop_config.json`:
+To start the server on your computer, go to **Settings > Developer** in Claude Desktop and click **Edit Config**. Add an entry to the `mcpServers` object in `claude_desktop_config.json`:
 
 ```json
 {
@@ -96,10 +109,16 @@ In Claude Desktop, go to **Settings > Developer** and click **Edit Config**. Add
 
 Save the file and restart Claude Desktop.
 
+To connect to a server on Unraid, add it as a custom connector instead. Claude Desktop reaches custom connectors from Anthropic's cloud, so the server needs a public HTTPS address: follow [Connect from cloud clients](#connect-from-cloud-clients).
+
 </details>
 
 <details>
 <summary><strong>Codex</strong></summary>
+
+OpenAI's [MCP page](https://learn.chatgpt.com/docs/extend/mcp) says the ChatGPT desktop app, the Codex CLI and the IDE extension share their MCP configuration, so you set the server up once for all three.
+
+To start the server on your computer:
 
 ```bash
 codex mcp add better-unraid \
@@ -117,7 +136,15 @@ args = ["-y", "better-unraid-mcp@latest"]
 env = { UNRAID_API_URL = "https://tower.local/graphql", UNRAID_API_KEY = "your-api-key" }
 ```
 
-OpenAI's [MCP page](https://learn.chatgpt.com/docs/extend/mcp) says the ChatGPT desktop app, the Codex CLI and the IDE extension share this configuration, so you set the server up once for all three.
+To connect to a server on Unraid, add this table to `~/.codex/config.toml` instead:
+
+```toml
+[mcp_servers.better-unraid]
+url = "https://mcp.example.com/mcp"
+bearer_token_env_var = "MCP_HTTP_BEARER_TOKEN"
+```
+
+Codex sends the value of the environment variable that `bearer_token_env_var` names as the bearer token, so set `MCP_HTTP_BEARER_TOKEN` to your token in the terminal before you start Codex, for example with `export MCP_HTTP_BEARER_TOKEN=your-bearer-token` on macOS or Linux.
 
 </details>
 
@@ -126,7 +153,7 @@ OpenAI's [MCP page](https://learn.chatgpt.com/docs/extend/mcp) says the ChatGPT 
 
 Google's [Gemini CLI README](https://github.com/google-gemini/gemini-cli#readme) says Gemini CLI is now designed for Gemini Code Assist Standard and Enterprise licenses and Code Assist for GitHub on Google Cloud, plus legacy paid API and Vertex keys, and that free individual access and Google AI Pro and Ultra moved to Antigravity CLI on June 18, 2026.
 
-Add an entry to the `mcpServers` object in `~/.gemini/settings.json`:
+To start the server on your computer, add an entry to the `mcpServers` object in `~/.gemini/settings.json`:
 
 ```json
 {
@@ -143,9 +170,24 @@ Add an entry to the `mcpServers` object in `~/.gemini/settings.json`:
 }
 ```
 
+To connect to a server on Unraid, use this entry instead:
+
+```json
+{
+  "mcpServers": {
+    "better-unraid": {
+      "httpUrl": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer your-bearer-token"
+      }
+    }
+  }
+}
+```
+
 </details>
 
-If your server uses a self-signed TLS certificate on the LAN, also set `UNRAID_ALLOW_SELF_SIGNED=true`. To turn on the SSH-backed tools (reading files like `/boot/logs/syslog-previous`, ZFS, running one-off commands, and the rest of the tools marked SSH below), also pass the `UNRAID_SSH_*` variables described under [Configuration](#configuration). `@latest` keeps you on the newest release; pin a version (for example `better-unraid-mcp@0.5.0`) if you want fully predictable behavior.
+If your server uses a self-signed TLS certificate on the LAN, also set `UNRAID_ALLOW_SELF_SIGNED=true`. To turn on the SSH-backed tools (reading files like `/boot/logs/syslog-previous`, ZFS, running one-off commands, and the rest of the tools marked SSH below), also pass the `UNRAID_SSH_*` variables described under [Configuration](#configuration). `@latest` keeps you on the newest release; pin a version (for example `better-unraid-mcp@0.5.0`) if you want fully predictable behavior. A server on Unraid takes these settings from its template instead.
 
 #### Other ways to install
 
@@ -281,7 +323,7 @@ Those two checks show that the server is up, not that it can reach the Unraid AP
 docker exec -u node Better-Unraid-MCP node /app/dist/index.js doctor
 ```
 
-To add the server to an MCP client, see [Remote HTTP transport](#remote-http-transport). The address is `http://SERVER-IP:3737/mcp`, and every request to it must carry the header `Authorization: Bearer YOUR-TOKEN`. The connection is plain HTTP, so the token crosses your LAN unencrypted. For cloud clients, such as a custom connector in Claude, see [Connect from cloud clients](#connect-from-cloud-clients).
+To add the server to an MCP client, open your client's entry under [Add the server to your MCP client](#2-add-the-server-to-your-mcp-client) and follow its part for a server on Unraid. Those entries use the server's HTTPS address, which [Connect from cloud clients](#connect-from-cloud-clients) sets up; that section also covers cloud clients, such as a custom connector in Claude. On your LAN the server answers at `http://SERVER-IP:3737/mcp`, and every request to it must carry the header `Authorization: Bearer YOUR-TOKEN`. That connection is plain HTTP, so the token crosses your LAN unencrypted.
 
 ### Host tools over SSH
 
