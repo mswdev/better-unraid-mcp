@@ -2,7 +2,7 @@
 
 # Better Unraid MCP
 
-**Monitor and manage your Unraid server in plain English, from any MCP client.**
+**Monitor and manage your Unraid server in plain English, from your MCP client.**
 
 [![npm version](https://img.shields.io/npm/v/better-unraid-mcp)](https://www.npmjs.com/package/better-unraid-mcp)
 [![CI](https://github.com/mswdev/better-unraid-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/mswdev/better-unraid-mcp/actions/workflows/ci.yml)
@@ -21,7 +21,7 @@
 
 </div>
 
-Better Unraid MCP is an open-source Unraid MCP server. It connects Claude Desktop, Claude Code, Codex, Gemini CLI, or any other [Model Context Protocol](https://modelcontextprotocol.io) client to the [Unraid](https://unraid.net) GraphQL API, so you can ask things like *"why is my array degraded?"*, *"tail the syslog"*, or *"restart the Plex container"*.
+Better Unraid MCP is an open-source Unraid MCP server. It connects [Model Context Protocol](https://modelcontextprotocol.io) clients such as Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity and Grok Build to the [Unraid](https://unraid.net) GraphQL API, so you can ask things like *"why is my array degraded?"*, *"tail the syslog"*, or *"restart the Plex container"*.
 
 ## Features
 
@@ -296,6 +296,10 @@ To connect to a server on Unraid, in the Grok Bot desktop app:
 </details>
 
 If your server uses a self-signed TLS certificate on the LAN, also set `UNRAID_ALLOW_SELF_SIGNED=true`. To turn on the SSH-backed tools (reading files like `/boot/logs/syslog-previous`, ZFS, running one-off commands, and the rest of the tools marked SSH below), also pass the `UNRAID_SSH_*` variables described under [Configuration](#configuration). `@latest` keeps you on the newest release; pin a version (for example `better-unraid-mcp@0.5.0`) if you want fully predictable behavior. A server on Unraid takes these settings from its template instead.
+
+On claude.ai, add a server on Unraid as a custom connector, as in Claude Desktop: see [Add it to Claude as a custom connector](#3-add-it-to-claude-as-a-custom-connector).
+
+ChatGPT on the web and the Gemini app aren't supported in this release, because the only sign-in their documentation describes for a custom server is OAuth, which this release doesn't offer; see [ChatGPT and the Gemini app](#chatgpt-and-the-gemini-app). The ChatGPT desktop app shares Codex's configuration, so it uses the Codex entry above.
 
 #### Other ways to install
 
@@ -610,7 +614,7 @@ Anthropic's [troubleshooting page](https://claude.com/docs/connectors/building/t
 
 ### ChatGPT and the Gemini app
 
-ChatGPT's custom MCP servers and the Gemini app's custom apps also take a server URL, but the only sign-in their documentation describes is OAuth, which this release doesn't offer. OpenAI's [guide](https://developers.openai.com/api/docs/guides/custom-mcp-server) lists three authentication options, OAuth, No authentication, and OAuth or no authentication, and its [authentication page](https://developers.openai.com/plugins/build/auth) says ChatGPT can't "present custom API keys". Google's [help page](https://support.google.com/gemini/answer/17209137) describes connecting through Dynamic Client Registration, or with credentials you enter under **Advanced features**. Neither documents a way to send this server's bearer token, so neither can connect to it yet. Don't work around that by turning authentication off: never run the server without its bearer token where the internet can reach it (see [Security](#security)).
+ChatGPT's custom MCP servers on the web and the Gemini app's custom apps also take a server URL, but the only sign-in their documentation describes is OAuth, which this release doesn't offer. OpenAI's [guide](https://developers.openai.com/api/docs/guides/custom-mcp-server) lists three authentication options, OAuth, No authentication, and OAuth or no authentication, and its [authentication page](https://developers.openai.com/plugins/build/auth) says ChatGPT can't "present custom API keys". Google's [help page](https://support.google.com/gemini/answer/17209137) describes connecting through Dynamic Client Registration, or with credentials you enter under **Advanced features**. Neither documents a way to send this server's bearer token, so neither can connect to it yet. Don't work around that by turning authentication off: never run the server without its bearer token where the internet can reach it (see [Security](#security)).
 
 ## Tools
 
@@ -1074,7 +1078,7 @@ Not if you run it on your own computer: `npx` starts the MCP server there, and i
 
 ### Which AI clients does it work with?
 
-Any MCP client that can start a local server or send a bearer token. The [Quick start](#quick-start) has setup steps for Claude Code, Claude Desktop, Codex, and Gemini CLI, and remote clients can connect over the [HTTP transport](#remote-http-transport). Cloud clients need a public HTTPS address; [Connect from cloud clients](#connect-from-cloud-clients) covers Claude's custom connectors and says why ChatGPT and the Gemini app can't connect yet.
+MCP clients that can start a local server, and clients that let you set a fixed `Authorization: Bearer` header for a remote server ([Remote HTTP transport](#remote-http-transport) describes what the server expects). [Add the server to your MCP client](#2-add-the-server-to-your-mcp-client) has steps for Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity, Grok Build and Grok Bot. Cloud clients need a public HTTPS address; [Connect from cloud clients](#connect-from-cloud-clients) covers Claude's custom connectors. ChatGPT on the web and the Gemini app can't connect in this release, because the only sign-in their documentation describes for a custom server is OAuth, which this release doesn't offer.
 
 ### Can I keep it read-only?
 
