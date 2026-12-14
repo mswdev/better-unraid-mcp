@@ -14,7 +14,7 @@ It has no web page. MCP clients connect to http://SERVER-IP:PORT/mcp, where PORT
 
 It needs Unraid 7.2 or newer and an Unraid API key, which you create under Settings, Management Access, API Keys.
 
-Destructive tools ask for confirmation before they act. Set read-only mode to true to switch off every tool that can change the server.
+Destructive tools refuse to act until the request is confirmed. The AI assistant can confirm on its own, so you see a confirmation prompt only if your MCP client supports one and the assistant has not already confirmed. Set read-only mode to true to switch off every tool that can change the server.
 
 Never open this port to the internet without HTTPS in front of it.</Overview>
   <Category>AI: Tools:System</Category>
