@@ -183,6 +183,7 @@ const variablesWithoutServerDefault = variables.filter(
   (variable) => readServerDefault(variable.target) === undefined,
 );
 const dropDowns = variables.filter((variable) => variable.defaultValue.includes(OPTION_SEPARATOR));
+const optionalPaths = configs.filter((config) => config.type === "Path" && !config.isRequired);
 const profile = parseXml(readRepositoryText(PROFILE_PATH));
 
 function findVariable(name: string): TemplateConfig | undefined {
@@ -203,6 +204,14 @@ describe("Community Applications template fields", () => {
 
     expect(repeatedTargets).toEqual([]);
   });
+
+  it.each(optionalPaths)(
+    "leaves the optional $target path empty, so nothing is mounted unless the user maps it",
+    (path) => {
+      expect(path.defaultValue).toBe("");
+      expect(path.value).toBe("");
+    },
+  );
 });
 
 describe("Community Applications template variables", () => {
