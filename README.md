@@ -256,7 +256,7 @@ Use your server's LAN address, never `localhost` or `127.0.0.1`: inside the cont
 
 ### 5. Check that it works
 
-If the container stops right after **Apply**, click its icon on the **Docker** tab and choose **Logs**. The error at the end of the log names the variable to fix; for example, `MCP_HTTP_BEARER_TOKEN` is the **Bearer token** field.
+If the container stops right after **Apply**, click its icon on the **Docker** tab and choose **Logs**. The error near the end of the log says what stopped it. If the server refuses a value, the error names its variable; for example, `MCP_HTTP_BEARER_TOKEN` is the **Bearer token** field.
 
 Then, from another computer on your LAN:
 
