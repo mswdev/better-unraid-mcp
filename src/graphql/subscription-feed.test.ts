@@ -6,6 +6,7 @@ import {
   LiveSnapshotStore,
   mergeDockerStatsSample,
 } from "./live-store.js";
+import { SelfSignedWebSocket } from "./self-signed-websocket.js";
 import {
   type CreateClientLike,
   type GraphqlWsClientFactory,
@@ -138,6 +139,68 @@ describe("SubscriptionFeed default graphql-ws client", () => {
     expect(clientOptions.webSocketImpl).toBe(WebSocket);
     expect(clientOptions.shouldRetry?.(new Error("socket closed"))).toBe(true);
   });
+
+  it("hands graphql-ws a WebSocket that skips certificate verification when self-signed certificates are allowed", () => {
+    const graphqlWs = fakeGraphqlWs();
+    const feed = new SubscriptionFeed({
+      ...options,
+      allowSelfSigned: true,
+      createGraphqlWsClient: graphqlWs.create,
+    });
+
+    feed.subscribe("subscription { a }", undefined, { onData: () => {} });
+
+    expect(graphqlWs.built[0].webSocketImpl).toBe(SelfSignedWebSocket);
+  });
+
+  it("hands graphql-ws the plain ws WebSocket when self-signed certificates are not allowed", () => {
+    const graphqlWs = fakeGraphqlWs();
+    const feed = new SubscriptionFeed({
+      ...options,
+      allowSelfSigned: false,
+      createGraphqlWsClient: graphqlWs.create,
+    });
+
+    feed.subscribe("subscription { a }", undefined, { onData: () => {} });
+
+    expect(graphqlWs.built[0].webSocketImpl).toBe(WebSocket);
+  });
+
+  it("hands graphql-ws the plain ws WebSocket when the self-signed setting is absent", () => {
+    const graphqlWs = fakeGraphqlWs();
+    const feed = new SubscriptionFeed({ ...options, createGraphqlWsClient: graphqlWs.create });
+
+    feed.subscribe("subscription { a }", undefined, { onData: () => {} });
+
+    expect(graphqlWs.built[0].webSocketImpl).toBe(WebSocket);
+  });
+
+  it.each([
+    { allowSelfSigned: true, expectedWebSocket: SelfSignedWebSocket },
+    { allowSelfSigned: false, expectedWebSocket: WebSocket },
+  ])(
+    "changes nothing but the WebSocket class when allowSelfSigned is $allowSelfSigned",
+    ({ allowSelfSigned, expectedWebSocket }) => {
+      const graphqlWs = fakeGraphqlWs();
+      const feed = new SubscriptionFeed({
+        ...options,
+        allowSelfSigned,
+        createGraphqlWsClient: graphqlWs.create,
+      });
+
+      feed.subscribe("subscription { a }", undefined, { onData: () => {} });
+
+      const { webSocketImpl, shouldRetry, ...otherOptions } = graphqlWs.built[0];
+      expect(otherOptions).toEqual({
+        url: "wss://tower.local/graphql",
+        connectionParams: { "x-api-key": "k" },
+        lazy: true,
+        retryAttempts: RETRY_ATTEMPTS,
+      });
+      expect(shouldRetry?.(new Error("socket closed"))).toBe(true);
+      expect(webSocketImpl).toBe(expectedWebSocket);
+    },
+  );
 
   it("forwards subscriptions and their samples through the graphql-ws client", () => {
     const graphqlWs = fakeGraphqlWs();
