@@ -1,6 +1,5 @@
 import { execSync } from "node:child_process";
 // Builds the Claude Desktop one-click bundle: build/better-unraid-mcp-<version>.mcpb
-// Stages dist/, schema/, manifest.json and production node_modules, then runs `mcpb pack`.
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 
 const STAGE = "build/mcpb";
