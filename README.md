@@ -279,7 +279,7 @@ To add the server to an MCP client, see [Remote HTTP transport](#remote-http-tra
 
 ### Host tools over SSH
 
-The tools marked SSH in the [tool list](#tools) log in to your server over SSH from inside the container. To turn them on:
+The tools marked SSH in the [tool list](#tools) log in to your server over SSH from inside the container, as the **SSH user** (`root` by default). They can read any file on the server, even with **Read-only mode** set to `true`. With it `false`, they can also run any command once the assistant confirms it. To turn them on:
 
 - **SSH host**: your server's LAN IP address, for example `192.168.1.10`, never `localhost`. SSH must be on under **Settings > Management Access > Use SSH** (Unraid turns it on by default). If you changed the **SSH port** there, set the same port in **SSH port** under **Show more settings**.
 - **SSH user**: `root`.
