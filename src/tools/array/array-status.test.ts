@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import type { ArrayStatusQuery } from "../../types/unraid/graphql.js";
+import { clearSecretValues, registerSecretValues } from "../_shared/redact.js";
 import { callToolThroughClient, captureToolConfig, firstText } from "../_shared/test-support.js";
 import { createArrayStatusHandler, registerArrayStatus } from "./array-status.js";
 
@@ -317,5 +318,27 @@ describe("array_status BigInt fields", () => {
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ state: "STARTED" });
+  });
+
+  describe("with a numeric secret registered", () => {
+    beforeEach(() => registerSecretValues(["1234"]));
+    afterEach(() => clearSecretValues());
+
+    it("keeps BigInt digits intact while still redacting a string that is the secret", async () => {
+      const withSecretName = {
+        array: {
+          ...started.array,
+          disks: [{ ...started.array.disks[0], name: "1234", fsFree: 1234567890 }],
+        },
+      } satisfies ArrayStatusQuery;
+
+      const result = await callToolThroughClient({
+        register: (server) => registerArrayStatus(server, fakeExecutor(withSecretName)),
+        name: "array_status",
+      });
+
+      const [disk] = (result.structuredContent as ArrayStatusQuery["array"]).disks;
+      expect(disk).toMatchObject({ name: "[redacted]", fsFree: "1234567890" });
+    });
   });
 });

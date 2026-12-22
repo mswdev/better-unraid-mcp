@@ -100,27 +100,45 @@ function redactStructured(structured: object): Record<string, unknown> {
   return JSON.parse(stringifyRedacted(structured)) as Record<string, unknown>;
 }
 
+/** What {@link formatStructuredResponse} renders. */
+export interface StructuredResponse<Payload extends object> {
+  /** Requested verbosity for the text block. */
+  format: ResponseFormat;
+  /** Pre-built human summary. */
+  concise: string;
+  /** The machine-readable payload as fetched, before any output shaping. */
+  payload: Payload;
+  /**
+   * Shapes the redacted payload into the tool's declared outputSchema. It runs
+   * AFTER redaction, so values it creates (such as BigInt counters turned into
+   * decimal strings) never go through literal-secret replacement, just as they
+   * did not while they were numbers. Omit it when the payload already matches.
+   */
+  toOutput?: (redacted: Payload) => Record<string, unknown>;
+}
+
 /**
  * Formats a response for tools that declare an `outputSchema`: the machine
  * payload always travels as `structuredContent` (in BOTH modes — the SDK
  * requires it on every non-error result once a schema is declared), while
- * the text block stays the human summary (concise) or pretty JSON (detailed).
- * Both channels pass through secret redaction.
+ * the text block stays the human summary (concise) or pretty JSON (detailed)
+ * of that same structured object. Both channels pass through secret redaction.
  *
- * @param format - Requested verbosity for the text block.
- * @param concise - Pre-built human summary.
- * @param structured - The machine-readable payload matching the tool's schema.
+ * @param response - The format, summary, payload, and optional output shaping.
  * @returns A successful tool result carrying text and structuredContent.
+ * @example
+ * formatStructuredResponse({ format: "concise", concise: "ok", payload: report });
  */
-export function formatStructuredResponse(
-  format: ResponseFormat,
-  concise: string,
-  structured: object,
+export function formatStructuredResponse<Payload extends object>(
+  response: StructuredResponse<Payload>,
 ): CallToolResult {
-  const redacted = redactStructured(structured);
+  const redacted = redactStructured(response.payload);
+  // Redaction is a JSON round trip that only rewrites string values and keys,
+  // so the copy keeps the payload's shape.
+  const structured = response.toOutput ? response.toOutput(redacted as Payload) : redacted;
   const text =
-    format === "detailed"
-      ? truncateJsonPayload(JSON.stringify(redacted, null, JSON_INDENT_SPACES))
-      : redactSecrets(concise);
-  return { content: [{ type: "text", text }], structuredContent: redacted };
+    response.format === "detailed"
+      ? truncateJsonPayload(JSON.stringify(structured, null, JSON_INDENT_SPACES))
+      : redactSecrets(response.concise);
+  return { content: [{ type: "text", text }], structuredContent: structured };
 }

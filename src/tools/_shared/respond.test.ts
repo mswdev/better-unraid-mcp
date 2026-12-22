@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { clearSecretValues, registerSecretValues } from "./redact.js";
 import { formatIdTag, formatResponse, formatStructuredResponse, toolError } from "./respond.js";
 import { firstText } from "./test-support.js";
 
@@ -46,33 +47,64 @@ describe("toolError", () => {
 
 describe("formatStructuredResponse", () => {
   it("carries structuredContent in concise mode with the summary as text", () => {
-    const result = formatStructuredResponse("concise", "all good", { overall: "ok" });
+    const result = formatStructuredResponse({
+      format: "concise",
+      concise: "all good",
+      payload: { overall: "ok" },
+    });
 
     expect(result.structuredContent).toEqual({ overall: "ok" });
     expect(firstText(result)).toBe("all good");
   });
 
   it("carries structuredContent in detailed mode with JSON text", () => {
-    const result = formatStructuredResponse("detailed", "all good", { overall: "ok" });
+    const result = formatStructuredResponse({
+      format: "detailed",
+      concise: "all good",
+      payload: { overall: "ok" },
+    });
 
     expect(result.structuredContent).toEqual({ overall: "ok" });
     expect(JSON.parse(firstText(result))).toEqual({ overall: "ok" });
   });
 
   it("redacts credential shapes inside structuredContent", () => {
-    const result = formatStructuredResponse("concise", "summary", {
-      apiKey: "abc123",
-      note: "fine",
+    const result = formatStructuredResponse({
+      format: "concise",
+      concise: "summary",
+      payload: { apiKey: "abc123", note: "fine" },
     });
 
     expect(JSON.stringify(result.structuredContent)).not.toContain("abc123");
   });
 
   it("redacts a secret inside a string field without breaking either channel", () => {
-    const result = formatStructuredResponse("detailed", "summary", { note: "TOKEN=abc\nnext" });
+    const result = formatStructuredResponse({
+      format: "detailed",
+      concise: "summary",
+      payload: { note: "TOKEN=abc\nnext" },
+    });
 
     expect(firstText(result)).not.toContain("abc");
     expect(JSON.parse(firstText(result))).toEqual({ note: 'TOKEN="[redacted]"\nnext' });
     expect(result.structuredContent).toEqual({ note: 'TOKEN="[redacted]"\nnext' });
+  });
+
+  describe("with a numeric secret registered", () => {
+    beforeEach(() => registerSecretValues(["1234"]));
+    afterEach(() => clearSecretValues());
+
+    it("shapes the output after redaction, so strings it creates keep every digit", () => {
+      const result = formatStructuredResponse({
+        format: "detailed",
+        concise: "summary",
+        payload: { counter: 1234567890, name: "1234" },
+        toOutput: (redacted) => ({ ...redacted, counter: String(redacted.counter) }),
+      });
+
+      const expected = { counter: "1234567890", name: "[redacted]" };
+      expect(result.structuredContent).toEqual(expected);
+      expect(JSON.parse(firstText(result))).toEqual(expected);
+    });
   });
 });

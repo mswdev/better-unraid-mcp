@@ -455,7 +455,11 @@ export function createSystemHealthHandler(client: GraphQLExecutor) {
     try {
       const report = await runSystemHealth(client);
       const summary = summarize(report.overall, report.subsystems);
-      return formatStructuredResponse(input.response_format, summary, report);
+      return formatStructuredResponse({
+        format: input.response_format,
+        concise: summary,
+        payload: report,
+      });
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to compute system health: ${message}`);

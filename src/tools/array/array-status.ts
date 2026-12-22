@@ -92,6 +92,7 @@ const outputSchema = z.object({
 });
 
 type ArrayStatusOutput = z.infer<typeof outputSchema>;
+type ArrayPayload = ArrayStatusQuery["array"] & { data_age_ms: number };
 type DataDisk = ArrayStatusQuery["array"]["disks"][number];
 type CacheDisk = ArrayStatusQuery["array"]["caches"][number];
 
@@ -115,14 +116,16 @@ function normalizeCacheDisk(disk: CacheDisk): z.infer<typeof cacheDiskRowSchema>
   };
 }
 
-/** Builds the structuredContent payload, typed against the declared outputSchema. */
-function toStructuredArray(data: ArrayStatusQuery): ArrayStatusOutput {
-  const { array } = data;
+/**
+ * Shapes the redacted payload into the declared outputSchema. It runs after
+ * redaction (see formatStructuredResponse), so the BigInt strings it creates
+ * are never rewritten by literal-secret replacement.
+ */
+function toStructuredArray(payload: ArrayPayload): ArrayStatusOutput {
   return {
-    ...array,
-    disks: array.disks.map(normalizeDataDisk),
-    caches: array.caches.map(normalizeCacheDisk),
-    data_age_ms: cacheAgeMs(data) ?? 0,
+    ...payload,
+    disks: payload.disks.map(normalizeDataDisk),
+    caches: payload.caches.map(normalizeCacheDisk),
   };
 }
 
@@ -151,7 +154,12 @@ export function createArrayStatusHandler(client: GraphQLExecutor) {
   }): Promise<CallToolResult> => {
     try {
       const data = await client.execute(ArrayStatusDocument);
-      return formatStructuredResponse(response_format, summarize(data), toStructuredArray(data));
+      return formatStructuredResponse({
+        format: response_format,
+        concise: summarize(data),
+        payload: { ...data.array, data_age_ms: cacheAgeMs(data) ?? 0 },
+        toOutput: toStructuredArray,
+      });
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to fetch array status: ${message}`);

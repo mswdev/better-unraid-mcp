@@ -139,6 +139,7 @@ const outputSchema = z.object({
 type Metrics = SystemMetricsQuery["metrics"];
 type SystemTime = SystemMetricsQuery["systemTime"];
 type SystemMetricsOutput = z.infer<typeof outputSchema>;
+type SystemMetricsPayload = SystemMetricsQuery & { data_age_ms: number };
 type MemoryOutput = SystemMetricsOutput["metrics"]["memory"];
 
 /** The validated handler input. */
@@ -277,16 +278,19 @@ function normalizeInterface(
   };
 }
 
-/** Builds the structuredContent payload, typed against the declared outputSchema. */
-function toStructuredMetrics(data: SystemMetricsQuery): SystemMetricsOutput {
+/**
+ * Shapes the redacted payload into the declared outputSchema. It runs after
+ * redaction (see formatStructuredResponse), so the BigInt strings it creates
+ * are never rewritten by literal-secret replacement.
+ */
+function toStructuredMetrics(payload: SystemMetricsPayload): SystemMetricsOutput {
   return {
-    ...data,
+    ...payload,
     metrics: {
-      ...data.metrics,
-      memory: normalizeMemory(data.metrics.memory),
-      network: data.metrics.network.map(normalizeInterface),
+      ...payload.metrics,
+      memory: normalizeMemory(payload.metrics.memory),
+      network: payload.metrics.network.map(normalizeInterface),
     },
-    data_age_ms: cacheAgeMs(data) ?? 0,
   };
 }
 
@@ -320,11 +324,12 @@ export function createSystemMetricsHandler(client: GraphQLExecutor) {
       const data = await client.execute(SystemMetricsDocument, {
         includeTemperature: include_temperature,
       });
-      return formatStructuredResponse(
-        response_format,
-        summarize(data, include_temperature),
-        toStructuredMetrics(data),
-      );
+      return formatStructuredResponse({
+        format: response_format,
+        concise: summarize(data, include_temperature),
+        payload: { ...data, data_age_ms: cacheAgeMs(data) ?? 0 },
+        toOutput: toStructuredMetrics,
+      });
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to fetch system metrics: ${message}`);

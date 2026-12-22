@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { SystemMetricsQuery, TemperatureUnit } from "../../types/unraid/graphql.js";
+import { clearSecretValues, registerSecretValues } from "../_shared/redact.js";
 import {
   callToolThroughClient,
   captureToolConfig,
@@ -548,5 +549,22 @@ describe("system_metrics through a real client", () => {
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toEqual({ ...fullAsStrings, data_age_ms: 0 });
+  });
+
+  describe("with a numeric secret registered", () => {
+    beforeEach(() => registerSecretValues(["1234"]));
+    afterEach(() => clearSecretValues());
+
+    it("keeps every digit of a BigInt counter that contains the secret", async () => {
+      const result = await callToolThroughClient({
+        register: (server) => registerSystemMetrics(server, recordingExecutor(full).executor),
+        name: "system_metrics",
+        arguments: { response_format: "detailed" },
+      });
+
+      const network = (result.structuredContent as typeof fullAsStrings).metrics.network;
+      expect(network[0]?.bytesReceived).toBe("1234567890");
+      expect(JSON.parse(firstText(result)).metrics.network[0].bytesReceived).toBe("1234567890");
+    });
   });
 });
