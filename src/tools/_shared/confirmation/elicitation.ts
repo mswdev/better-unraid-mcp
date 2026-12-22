@@ -40,11 +40,7 @@ export interface ElicitationPrompt {
 
 /** The human's answer, an `input_required` suspension, or an explicit error refusal. */
 export type ElicitationOutcome =
-  | "accepted"
-  | "declined"
-  | "unavailable"
-  | InputRequiredResult
-  | CallToolResult;
+  "accepted" | "declined" | "unavailable" | InputRequiredResult | CallToolResult;
 
 /** Seam the gates use to ask the human interactively; faked in tests. */
 export interface ElicitationChannel {
