@@ -33,12 +33,12 @@ export function humanizeKilobytes(kilobytes: number): string {
 }
 
 /**
- * Parses a possibly-null numeric string into a number, defaulting to 0.
+ * Parses a possibly-null number or numeric string into a number, defaulting to 0.
  *
- * @param value - The value to parse (e.g. a `BigInt`-as-string field).
+ * @param value - The value to parse (e.g. a `BigInt` field, which arrives as a number or string).
  * @returns The parsed number, or 0 when null/invalid.
  */
-export function toNumber(value: string | null | undefined): number {
+export function toNumber(value: number | string | null | undefined): number {
   if (value == null) {
     return 0;
   }

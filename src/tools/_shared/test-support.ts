@@ -1,8 +1,10 @@
+import { Client } from "@modelcontextprotocol/client";
 import {
   type CallToolResult,
+  InMemoryTransport,
   type InputRequiredResult,
   isInputRequiredResult,
-  type McpServer,
+  McpServer,
 } from "@modelcontextprotocol/server";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import type { ShellExecutor, ShellResult } from "../../shell/executor.js";
@@ -40,6 +42,47 @@ export function captureToolConfig(register: (server: McpServer) => void): Captur
     throw new Error("Expected the register function to register a tool");
   }
   return captured;
+}
+
+/** What {@link callToolThroughClient} registers and calls. */
+export interface ToolCallThroughClient {
+  /** Registers the tool under test on the given server. */
+  register: (server: McpServer) => void;
+  /** The registered tool name to call. */
+  name: string;
+  /** The tool arguments; defaults to none. */
+  arguments?: Record<string, unknown>;
+}
+
+/**
+ * Calls one tool through a real `McpServer` and `Client` over an in-memory
+ * transport. Unlike invoking a handler directly, this runs the SDK's own
+ * `outputSchema` validation of `structuredContent`, so a schema that rejects
+ * what the handler returns shows up as the error result a live client gets.
+ *
+ * @param call - The register function, tool name, and arguments.
+ * @returns The tool result exactly as the client received it.
+ * @example
+ * const result = await callToolThroughClient({
+ *   register: (server) => registerArrayStatus(server, executor),
+ *   name: "array_status",
+ * });
+ */
+export async function callToolThroughClient(call: ToolCallThroughClient): Promise<CallToolResult> {
+  const server = new McpServer({ name: "test", version: "1.0.0" });
+  call.register(server);
+  const client = new Client(
+    { name: "test-client", version: "1.0.0" },
+    { versionNegotiation: { mode: "auto" } },
+  );
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const result = await client.callTool({ name: call.name, arguments: call.arguments ?? {} });
+    return result as CallToolResult;
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
 }
 
 /**

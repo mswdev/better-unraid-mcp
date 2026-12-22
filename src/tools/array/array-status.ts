@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import { cacheAgeMs } from "../../graphql/snapshot-cache.js";
 import { ArrayStatusDocument, type ArrayStatusQuery } from "../../types/unraid/graphql.js";
+import { nullableBigIntToString } from "../_shared/big-int.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { humanizeKilobytes, toNumber } from "../_shared/format-bytes.js";
 import {
@@ -51,6 +52,8 @@ const baseDiskRowSchema = z.object({
   type: z.string(),
 });
 
+// The API sends BigInt fields as JSON numbers (strings above 2^53); the handler
+// normalizes them to decimal strings so each field has one lossless type.
 const dataDiskRowSchema = baseDiskRowSchema.extend({
   fsFree: z.string().nullable(),
   fsUsed: z.string().nullable(),
@@ -88,6 +91,41 @@ const outputSchema = z.object({
   data_age_ms: z.number(),
 });
 
+type ArrayStatusOutput = z.infer<typeof outputSchema>;
+type DataDisk = ArrayStatusQuery["array"]["disks"][number];
+type CacheDisk = ArrayStatusQuery["array"]["caches"][number];
+
+/** Copies a data disk row with its BigInt fields as decimal strings. */
+function normalizeDataDisk(disk: DataDisk): z.infer<typeof dataDiskRowSchema> {
+  return {
+    ...disk,
+    fsFree: nullableBigIntToString(disk.fsFree),
+    fsUsed: nullableBigIntToString(disk.fsUsed),
+    fsSize: nullableBigIntToString(disk.fsSize),
+    numErrors: nullableBigIntToString(disk.numErrors),
+  };
+}
+
+/** Copies a cache disk row with its BigInt fields as decimal strings. */
+function normalizeCacheDisk(disk: CacheDisk): z.infer<typeof cacheDiskRowSchema> {
+  return {
+    ...disk,
+    fsFree: nullableBigIntToString(disk.fsFree),
+    fsUsed: nullableBigIntToString(disk.fsUsed),
+  };
+}
+
+/** Builds the structuredContent payload, typed against the declared outputSchema. */
+function toStructuredArray(data: ArrayStatusQuery): ArrayStatusOutput {
+  const { array } = data;
+  return {
+    ...array,
+    disks: array.disks.map(normalizeDataDisk),
+    caches: array.caches.map(normalizeCacheDisk),
+    data_age_ms: cacheAgeMs(data) ?? 0,
+  };
+}
+
 /** Builds a one-line summary of the array's health. */
 function summarize(data: ArrayStatusQuery): string {
   const { array } = data;
@@ -113,8 +151,7 @@ export function createArrayStatusHandler(client: GraphQLExecutor) {
   }): Promise<CallToolResult> => {
     try {
       const data = await client.execute(ArrayStatusDocument);
-      const detailed = { ...data.array, data_age_ms: cacheAgeMs(data) ?? 0 };
-      return formatStructuredResponse(response_format, summarize(data), detailed);
+      return formatStructuredResponse(response_format, summarize(data), toStructuredArray(data));
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to fetch array status: ${message}`);

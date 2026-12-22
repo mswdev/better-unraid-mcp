@@ -7,6 +7,7 @@ import {
   type SystemMetricsQuery,
   type TemperatureUnit,
 } from "../../types/unraid/graphql.js";
+import { bigIntToString } from "../_shared/big-int.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { humanizeBytes, toNumber } from "../_shared/format-bytes.js";
 import {
@@ -86,6 +87,8 @@ const temperatureSchema = z.object({
   }),
 });
 
+// The API sends BigInt fields as JSON numbers (strings above 2^53); the handler
+// normalizes them to decimal strings so each field has one lossless type.
 const networkInterfaceSchema = z.object({
   name: z.string(),
   operstate: z.string().nullable(),
@@ -135,6 +138,8 @@ const outputSchema = z.object({
 
 type Metrics = SystemMetricsQuery["metrics"];
 type SystemTime = SystemMetricsQuery["systemTime"];
+type SystemMetricsOutput = z.infer<typeof outputSchema>;
+type MemoryOutput = SystemMetricsOutput["metrics"]["memory"];
 
 /** The validated handler input. */
 interface SystemMetricsInput {
@@ -241,6 +246,50 @@ function networkLine(network: Metrics["network"]): string {
   return `Network: ${up.map(interfaceSummary).join("; ")}${othersNote}`;
 }
 
+/** Copies the memory section with its BigInt fields as decimal strings. */
+function normalizeMemory(memory: Metrics["memory"]): MemoryOutput {
+  if (!memory) {
+    return null;
+  }
+  return {
+    ...memory,
+    total: bigIntToString(memory.total),
+    used: bigIntToString(memory.used),
+    free: bigIntToString(memory.free),
+    available: bigIntToString(memory.available),
+    swapTotal: bigIntToString(memory.swapTotal),
+    swapUsed: bigIntToString(memory.swapUsed),
+  };
+}
+
+/** Copies one interface with its BigInt counters as decimal strings. */
+function normalizeInterface(
+  iface: Metrics["network"][number],
+): z.infer<typeof networkInterfaceSchema> {
+  return {
+    ...iface,
+    bytesReceived: bigIntToString(iface.bytesReceived),
+    bytesSent: bigIntToString(iface.bytesSent),
+    receiveErrors: bigIntToString(iface.receiveErrors),
+    transmitErrors: bigIntToString(iface.transmitErrors),
+    receiveDropped: bigIntToString(iface.receiveDropped),
+    transmitDropped: bigIntToString(iface.transmitDropped),
+  };
+}
+
+/** Builds the structuredContent payload, typed against the declared outputSchema. */
+function toStructuredMetrics(data: SystemMetricsQuery): SystemMetricsOutput {
+  return {
+    ...data,
+    metrics: {
+      ...data.metrics,
+      memory: normalizeMemory(data.metrics.memory),
+      network: data.metrics.network.map(normalizeInterface),
+    },
+    data_age_ms: cacheAgeMs(data) ?? 0,
+  };
+}
+
 /** Builds the concise multi-line snapshot, omitting unrequested sections. */
 function summarize(data: SystemMetricsQuery, includeTemperature: boolean): string {
   const lines = [
@@ -271,11 +320,10 @@ export function createSystemMetricsHandler(client: GraphQLExecutor) {
       const data = await client.execute(SystemMetricsDocument, {
         includeTemperature: include_temperature,
       });
-      const detailed = { ...data, data_age_ms: cacheAgeMs(data) ?? 0 };
       return formatStructuredResponse(
         response_format,
         summarize(data, include_temperature),
-        detailed,
+        toStructuredMetrics(data),
       );
     } catch (error) {
       const message = errorMessage(error);

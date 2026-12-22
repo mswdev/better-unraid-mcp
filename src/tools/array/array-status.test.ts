@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { GraphQLExecutor } from "../../graphql/client.js";
 import type { ArrayStatusQuery } from "../../types/unraid/graphql.js";
-import { captureToolConfig, firstText } from "../_shared/test-support.js";
+import { callToolThroughClient, captureToolConfig, firstText } from "../_shared/test-support.js";
 import { createArrayStatusHandler, registerArrayStatus } from "./array-status.js";
 
 // Array disk ids as the API returns them: server prefix + the emhttp disk id.
@@ -10,6 +10,9 @@ const PARITY_ID = "srv:WDC_WD80EFZZ-68BTXN0_WD-CA1PARITY";
 const DISK1_ID = "srv:WDC_WD40EFRX-68N32N0_WD-WCC7K0DISK1";
 const DISK2_ID = "srv:ST4000VN008-2DR166_ZDH0DISK2";
 const CACHE_ID = "srv:Samsung_SSD_970_EVO_Plus_1TB_S4EWNX0CACHE";
+
+/** One more than Number.MAX_SAFE_INTEGER: the API sends a BigInt this large as a string. */
+const ABOVE_SAFE_INTEGER = "9007199254740993";
 
 const started = {
   array: {
@@ -30,10 +33,11 @@ const started = {
         name: "disk1",
         status: "DISK_OK",
         temp: 33,
-        fsFree: "1",
-        fsUsed: "2",
-        fsSize: "3",
-        numErrors: "0",
+        // BigInt fields as the API sends them: JSON numbers below 2^53.
+        fsFree: 1,
+        fsUsed: 2,
+        fsSize: 3,
+        numErrors: 0,
         isSpinning: true,
         type: "DATA",
       },
@@ -42,10 +46,10 @@ const started = {
         name: "disk2",
         status: "DISK_DSBL",
         temp: null,
-        fsFree: "1",
-        fsUsed: "2",
-        fsSize: "3",
-        numErrors: "5",
+        fsFree: 1,
+        fsUsed: 2,
+        fsSize: ABOVE_SAFE_INTEGER,
+        numErrors: 5,
         isSpinning: false,
         type: "DATA",
       },
@@ -56,8 +60,8 @@ const started = {
         name: "cache",
         status: "DISK_OK",
         temp: 40,
-        fsFree: "1",
-        fsUsed: "2",
+        fsFree: 1,
+        fsUsed: 2,
         type: "CACHE",
       },
     ],
@@ -280,5 +284,38 @@ describe("array_status disk ids", () => {
         data_age_ms: 0,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("array_status BigInt fields", () => {
+  it("returns every disk BigInt field as a decimal string, keeping digits above 2^53", async () => {
+    const handler = createArrayStatusHandler(fakeExecutor(started));
+
+    const result = await handler({ response_format: "concise" });
+
+    const [disk1, disk2] = (result.structuredContent as ArrayStatusQuery["array"]).disks;
+    const [cache] = (result.structuredContent as ArrayStatusQuery["array"]).caches;
+    expect(disk1).toMatchObject({ fsFree: "1", fsUsed: "2", fsSize: "3", numErrors: "0" });
+    expect(disk2).toMatchObject({ fsSize: ABOVE_SAFE_INTEGER, numErrors: "5" });
+    expect(cache).toMatchObject({ fsFree: "1", fsUsed: "2" });
+  });
+
+  it("keeps absent disk BigInt fields as null", async () => {
+    const handler = createArrayStatusHandler(fakeExecutor(stopped));
+
+    const result = await handler({ response_format: "concise" });
+
+    const [disk] = (result.structuredContent as ArrayStatusQuery["array"]).disks;
+    expect(disk).toMatchObject({ fsFree: null, fsUsed: null, fsSize: null, numErrors: null });
+  });
+
+  it("passes the SDK's outputSchema validation when the API sends numeric BigInts", async () => {
+    const result = await callToolThroughClient({
+      register: (server) => registerArrayStatus(server, fakeExecutor(started)),
+      name: "array_status",
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ state: "STARTED" });
   });
 });

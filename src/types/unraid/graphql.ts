@@ -376,7 +376,7 @@ export type ArrayDiskClearStatsMutation = { array: { clearArrayDiskStatistics: b
 export type ArrayStatusQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ArrayStatusQuery = { array: { state: ArrayState, capacity: { kilobytes: { free: string, used: string, total: string } }, parityCheckStatus: { status: ParityCheckStatus, progress: number | null, errors: number | null, running: boolean | null, paused: boolean | null, speed: string | null }, parities: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, type: ArrayDiskType }>, disks: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, fsFree: string | null, fsUsed: string | null, fsSize: string | null, numErrors: string | null, isSpinning: boolean | null, type: ArrayDiskType }>, caches: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, fsFree: string | null, fsUsed: string | null, type: ArrayDiskType }> } };
+export type ArrayStatusQuery = { array: { state: ArrayState, capacity: { kilobytes: { free: string, used: string, total: string } }, parityCheckStatus: { status: ParityCheckStatus, progress: number | null, errors: number | null, running: boolean | null, paused: boolean | null, speed: string | null }, parities: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, type: ArrayDiskType }>, disks: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, fsFree: number | string | null, fsUsed: number | string | null, fsSize: number | string | null, numErrors: number | string | null, isSpinning: boolean | null, type: ArrayDiskType }>, caches: Array<{ id: string, name: string | null, status: ArrayDiskStatus | null, temp: number | null, fsFree: number | string | null, fsUsed: number | string | null, type: ArrayDiskType }> } };
 
 export type ParityCheckStartMutationVariables = Exact<{
   correct: boolean;
@@ -639,7 +639,7 @@ export type PluginRemoveMutation = { removePlugin: boolean };
 export type ShareListQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ShareListQuery = { shares: Array<{ name: string | null, free: string | null, used: string | null, size: string | null, cache: boolean | null, include: Array<string> | null, exclude: Array<string> | null, comment: string | null }> };
+export type ShareListQuery = { shares: Array<{ name: string | null, free: number | string | null, used: number | string | null, size: number | string | null, cache: boolean | null, include: Array<string> | null, exclude: Array<string> | null, comment: string | null }> };
 
 export type ConnectionDoctorQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -649,7 +649,7 @@ export type ConnectionDoctorQuery = { online: boolean, info: { versions: { core:
 export type SystemHealthQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type SystemHealthQuery = { array: { state: ArrayState, capacity: { kilobytes: { used: string, total: string } }, parityCheckStatus: { status: ParityCheckStatus, progress: number | null }, parities: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null }>, disks: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null, numErrors: string | null }>, caches: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null }> }, notifications: { overview: { unread: { warning: number, alert: number } } }, docker: { containers: Array<{ names: Array<string>, isUpdateAvailable: boolean | null, isRebuildReady: boolean | null }>, containerUpdateStatuses: Array<{ name: string, updateStatus: UpdateStatus }> } | null };
+export type SystemHealthQuery = { array: { state: ArrayState, capacity: { kilobytes: { used: string, total: string } }, parityCheckStatus: { status: ParityCheckStatus, progress: number | null }, parities: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null }>, disks: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null, numErrors: number | string | null }>, caches: Array<{ name: string | null, status: ArrayDiskStatus | null, temp: number | null }> }, notifications: { overview: { unread: { warning: number, alert: number } } }, docker: { containers: Array<{ names: Array<string>, isUpdateAvailable: boolean | null, isRebuildReady: boolean | null }>, containerUpdateStatuses: Array<{ name: string, updateStatus: UpdateStatus }> } | null };
 
 export type SystemInfoQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -661,7 +661,7 @@ export type SystemMetricsQueryVariables = Exact<{
 }>;
 
 
-export type SystemMetricsQuery = { metrics: { cpu: { percentTotal: number, cpus: Array<{ percentTotal: number }> } | null, memory: { total: string, used: string, free: string, available: string, percentTotal: number, swapTotal: string, swapUsed: string, percentSwapTotal: number } | null, temperature?: { sensors: Array<{ name: string, type: SensorType, warning: number | null, critical: number | null, current: { value: number, unit: TemperatureUnit, status: TemperatureStatus } }>, summary: { average: number, warningCount: number, criticalCount: number, hottest: { name: string, current: { value: number, unit: TemperatureUnit } } } } | null, network: Array<{ name: string, operstate: string | null, rxSec: number, txSec: number, utilizationPercent: number | null, bytesReceived: string, bytesSent: string, receiveErrors: string, transmitErrors: string, receiveDropped: string, transmitDropped: string, lastUpdated: string }> }, systemTime: { currentTime: string, timeZone: string, useNtp: boolean } };
+export type SystemMetricsQuery = { metrics: { cpu: { percentTotal: number, cpus: Array<{ percentTotal: number }> } | null, memory: { total: number | string, used: number | string, free: number | string, available: number | string, percentTotal: number, swapTotal: number | string, swapUsed: number | string, percentSwapTotal: number } | null, temperature?: { sensors: Array<{ name: string, type: SensorType, warning: number | null, critical: number | null, current: { value: number, unit: TemperatureUnit, status: TemperatureStatus } }>, summary: { average: number, warningCount: number, criticalCount: number, hottest: { name: string, current: { value: number, unit: TemperatureUnit } } } } | null, network: Array<{ name: string, operstate: string | null, rxSec: number, txSec: number, utilizationPercent: number | null, bytesReceived: number | string, bytesSent: number | string, receiveErrors: number | string, transmitErrors: number | string, receiveDropped: number | string, transmitDropped: number | string, lastUpdated: string }> }, systemTime: { currentTime: string, timeZone: string, useNtp: boolean } };
 
 export type UpsStatusQueryVariables = Exact<{ [key: string]: never; }>;
 
