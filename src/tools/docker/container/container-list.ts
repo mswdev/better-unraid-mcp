@@ -99,7 +99,11 @@ export function createDockerContainerListHandler(client: GraphQLExecutor) {
         name,
       );
       const detailed = { containers, data_age_ms: cacheAgeMs(data) ?? 0 };
-      return formatStructuredResponse(response_format, summarize(containers), detailed);
+      return formatStructuredResponse({
+        format: response_format,
+        concise: summarize(containers),
+        payload: detailed,
+      });
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to fetch Docker containers: ${message}`);

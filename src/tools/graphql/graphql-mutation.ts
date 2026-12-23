@@ -65,8 +65,7 @@ function riskyRefusalMessage(fields: string[]): string {
 
 /** A document ready for the confirm gate, or the result to return without sending anything. */
 type PreparedMutation =
-  | { parsed: ParsedOperation; riskyFields: string[] }
-  | { early: CallToolResult };
+  { parsed: ParsedOperation; riskyFields: string[] } | { early: CallToolResult };
 
 /**
  * Parses and validates the document locally. A non-mutation operation, a

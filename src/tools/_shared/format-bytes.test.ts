@@ -38,4 +38,9 @@ describe("toNumber", () => {
     expect(toNumber(null)).toBe(0);
     expect(toNumber("not-a-number")).toBe(0);
   });
+
+  it("passes numbers through and maps non-finite numbers to 0", () => {
+    expect(toNumber(456)).toBe(456);
+    expect(toNumber(Number.POSITIVE_INFINITY)).toBe(0);
+  });
 });

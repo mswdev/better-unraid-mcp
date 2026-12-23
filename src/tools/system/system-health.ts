@@ -11,6 +11,7 @@ import {
 } from "../../types/unraid/graphql.js";
 import { errorMessage } from "../_shared/errors/error-message.js";
 import { DOCKER_UNAVAILABLE } from "../_shared/errors/require-service.js";
+import { toNumber } from "../_shared/format-bytes.js";
 import { type ParityChecks, sortNewestFirst } from "../_shared/parity/sort-newest-first.js";
 import {
   formatStructuredResponse,
@@ -70,12 +71,6 @@ const outputSchema = z.object({
 
 type HealthData = SystemHealthQuery;
 type HealthArray = HealthData["array"];
-
-/** Parses the API's stringly numbers; NaN-safe. */
-function toNumber(value: string | number | null | undefined): number {
-  const parsed = Number(value);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
 
 function checkArrayState(array: HealthArray): SubsystemHealth {
   if (array.state === "STARTED") {
@@ -460,7 +455,11 @@ export function createSystemHealthHandler(client: GraphQLExecutor) {
     try {
       const report = await runSystemHealth(client);
       const summary = summarize(report.overall, report.subsystems);
-      return formatStructuredResponse(input.response_format, summary, report);
+      return formatStructuredResponse({
+        format: input.response_format,
+        concise: summary,
+        payload: report,
+      });
     } catch (error) {
       const message = errorMessage(error);
       return toolError(`Failed to compute system health: ${message}`);

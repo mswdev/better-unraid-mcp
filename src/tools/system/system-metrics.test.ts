@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { SystemMetricsQuery, TemperatureUnit } from "../../types/unraid/graphql.js";
+import { clearSecretValues, registerSecretValues } from "../_shared/redact.js";
 import {
+  callToolThroughClient,
   captureToolConfig,
   firstText,
   recordingExecutor,
@@ -9,18 +11,22 @@ import {
 } from "../_shared/test-support.js";
 import { createSystemMetricsHandler, registerSystemMetrics } from "./system-metrics.js";
 
+/** One more than Number.MAX_SAFE_INTEGER: the API sends a BigInt this large as a string. */
+const ABOVE_SAFE_INTEGER = "9007199254740993";
+
+// BigInt fields as the API sends them: JSON numbers below 2^53.
 const eth0 = {
   name: "eth0",
   operstate: "up",
   rxSec: 1258291.2,
   txSec: 348160,
   utilizationPercent: 1.2,
-  bytesReceived: "1234567890",
-  bytesSent: "987654321",
-  receiveErrors: "0",
-  transmitErrors: "0",
-  receiveDropped: "0",
-  transmitDropped: "0",
+  bytesReceived: 1234567890,
+  bytesSent: 987654321,
+  receiveErrors: 0,
+  transmitErrors: 0,
+  receiveDropped: 0,
+  transmitDropped: 0,
   lastUpdated: "2026-06-06T12:00:08.000Z",
 };
 
@@ -28,13 +34,13 @@ const full = {
   metrics: {
     cpu: { percentTotal: 12.3, cpus: [{ percentTotal: 5.1 }, { percentTotal: 45.2 }] },
     memory: {
-      total: "33715179520",
-      used: "30000000000",
-      free: "1000000000",
-      available: "18253611008",
+      total: 33715179520,
+      used: 30000000000,
+      free: 1000000000,
+      available: 18253611008,
       percentTotal: 45.9,
-      swapTotal: "2147483648",
-      swapUsed: "0",
+      swapTotal: 2147483648,
+      swapUsed: 0,
       percentSwapTotal: 0,
     },
     temperature: {
@@ -54,7 +60,10 @@ const full = {
         hottest: { name: "CPU Package", current: { value: 55.5, unit: "CELSIUS" } },
       },
     },
-    network: [eth0, { ...eth0, name: "lo", operstate: "unknown" }],
+    network: [
+      eth0,
+      { ...eth0, name: "lo", operstate: "unknown", bytesReceived: ABOVE_SAFE_INTEGER },
+    ],
   },
   systemTime: {
     currentTime: "2026-06-06T16:00:08.000Z",
@@ -62,6 +71,38 @@ const full = {
     useNtp: true,
   },
 } satisfies SystemMetricsQuery;
+
+/** `eth0` as structured output carries it: every BigInt field a decimal string. */
+const eth0AsStrings = {
+  ...eth0,
+  bytesReceived: "1234567890",
+  bytesSent: "987654321",
+  receiveErrors: "0",
+  transmitErrors: "0",
+  receiveDropped: "0",
+  transmitDropped: "0",
+};
+
+/** `full` as structured output carries it: every BigInt field a decimal string. */
+const fullAsStrings = {
+  ...full,
+  metrics: {
+    ...full.metrics,
+    memory: {
+      ...full.metrics.memory,
+      total: "33715179520",
+      used: "30000000000",
+      free: "1000000000",
+      available: "18253611008",
+      swapTotal: "2147483648",
+      swapUsed: "0",
+    },
+    network: [
+      eth0AsStrings,
+      { ...eth0AsStrings, name: "lo", operstate: "unknown", bytesReceived: ABOVE_SAFE_INTEGER },
+    ],
+  },
+};
 
 describe("system_metrics handler", () => {
   it("omits temperature by default and passes includeTemperature=false", async () => {
@@ -288,7 +329,7 @@ describe("system_metrics handler", () => {
     expect(firstText(result)).toMatch(/Network: no interfaces reported/);
   });
 
-  it("returns the pinned raw payload plus data_age_ms for detailed", async () => {
+  it("returns the payload with BigInt fields as decimal strings plus data_age_ms for detailed", async () => {
     const { executor } = recordingExecutor(full);
 
     const result = await createSystemMetricsHandler(executor)({
@@ -296,7 +337,8 @@ describe("system_metrics handler", () => {
       include_temperature: true,
     });
 
-    expect(JSON.parse(firstText(result))).toEqual({ ...full, data_age_ms: 0 });
+    expect(JSON.parse(firstText(result))).toEqual({ ...fullAsStrings, data_age_ms: 0 });
+    expect(result.structuredContent).toEqual({ ...fullAsStrings, data_age_ms: 0 });
   });
 
   it("returns an error result when the client throws", async () => {
@@ -494,5 +536,35 @@ describe("system_metrics outputSchema", () => {
         data_age_ms: 0,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("system_metrics through a real client", () => {
+  it("passes the SDK's outputSchema validation when the API sends numeric BigInts", async () => {
+    const result = await callToolThroughClient({
+      register: (server) => registerSystemMetrics(server, recordingExecutor(full).executor),
+      name: "system_metrics",
+      arguments: { include_temperature: true },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({ ...fullAsStrings, data_age_ms: 0 });
+  });
+
+  describe("with a numeric secret registered", () => {
+    beforeEach(() => registerSecretValues(["1234"]));
+    afterEach(() => clearSecretValues());
+
+    it("keeps every digit of a BigInt counter that contains the secret", async () => {
+      const result = await callToolThroughClient({
+        register: (server) => registerSystemMetrics(server, recordingExecutor(full).executor),
+        name: "system_metrics",
+        arguments: { response_format: "detailed" },
+      });
+
+      const network = (result.structuredContent as typeof fullAsStrings).metrics.network;
+      expect(network[0]?.bytesReceived).toBe("1234567890");
+      expect(JSON.parse(firstText(result)).metrics.network[0].bytesReceived).toBe("1234567890");
+    });
   });
 });

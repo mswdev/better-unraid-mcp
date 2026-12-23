@@ -26,7 +26,9 @@ const config: CodegenConfig = {
           DateTime: "string",
           PrefixedID: "string",
           JSON: "unknown",
-          BigInt: "string",
+          // The API's graphql-scalars BigInt sends a JSON number up to
+          // Number.MAX_SAFE_INTEGER and a decimal string above it.
+          BigInt: "number | string",
           Port: "number",
           URL: "string",
         },
