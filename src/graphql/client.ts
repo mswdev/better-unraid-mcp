@@ -1,11 +1,19 @@
 import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
 import { type DocumentNode, Kind } from "graphql";
+import { ParityHistoryDocument, type ParityHistoryQuery } from "../types/unraid/graphql.js";
 import { UnraidApiError } from "./errors.js";
-import { executeGraphQL, type FetchLike, HttpStatusError } from "./execute.js";
+import {
+  executeGraphQL,
+  type FetchLike,
+  type GraphQLResponseError,
+  HttpStatusError,
+} from "./execute.js";
 import { TokenBucket } from "./rate-limit.js";
 
 const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_SERVER_ERROR_FLOOR = 500;
+const PARITY_COUNT_PATH_LENGTH = 3;
+const INVALID_INTEGER_MESSAGE = "Int cannot represent non-integer value: NaN";
 
 /** Fixed delay before the single 429 retry. */
 const RETRY_DELAY_MS = 1_000;
@@ -93,6 +101,35 @@ function isRetryable(error: unknown, policy: RetryPolicy): boolean {
   return error instanceof Error;
 }
 
+/** Unraid can return valid history alongside serialization errors for missing counts. */
+function hasOnlyMissingParityCounts(
+  document: DocumentNode,
+  data: unknown,
+  errors: GraphQLResponseError[],
+): boolean {
+  if (document !== ParityHistoryDocument || typeof data !== "object" || data === null) {
+    return false;
+  }
+  if (!("parityHistory" in data) || !Array.isArray(data.parityHistory)) {
+    return false;
+  }
+  const checks: ParityHistoryQuery["parityHistory"] = data.parityHistory;
+  return errors.every(({ message, path }) => {
+    if (message !== INVALID_INTEGER_MESSAGE || !Array.isArray(path)) {
+      return false;
+    }
+    const [root, index, field] = path;
+    return (
+      path.length === PARITY_COUNT_PATH_LENGTH &&
+      root === "parityHistory" &&
+      field === "errors" &&
+      typeof index === "number" &&
+      Number.isInteger(index) &&
+      checks[index]?.errors === null
+    );
+  });
+}
+
 /** Live client that executes typed operations against an Unraid server. */
 export class UnraidClient implements GraphQLExecutor {
   private readonly limiter: TokenBucket;
@@ -117,7 +154,7 @@ export class UnraidClient implements GraphQLExecutor {
    * @param document - A typed-document-node operation.
    * @param variables - Operation variables, if any.
    * @returns The typed `data` payload.
-   * @throws UnraidApiError when the response has errors or null data.
+   * @throws UnraidApiError on null data or errors other than missing parity counts.
    * @throws HttpStatusError on persistent non-2xx responses.
    */
   async execute<TData, TVariables>(
@@ -158,7 +195,10 @@ export class UnraidClient implements GraphQLExecutor {
     variables?: TVariables,
   ): Promise<TData> {
     const response = await executeGraphQL(this.config, document, variables);
-    if (response.errors?.length) {
+    if (
+      response.errors?.length &&
+      !hasOnlyMissingParityCounts(document, response.data, response.errors)
+    ) {
       throw new UnraidApiError(response.errors.map((error) => error.message).join("; "));
     }
     if (response.data == null) {

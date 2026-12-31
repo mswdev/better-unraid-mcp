@@ -407,14 +407,29 @@ describe("system_health parity semantics", () => {
     expect(firstText(result)).toContain("FAILED, 0 error(s).");
   });
 
-  it("reports an undated check with no error count as date unknown and 0 errors", async () => {
+  it("warns when the newest check completed with an unknown error count", async () => {
     const parity = { parityHistory: [parityCheck({ date: null, errors: null })] };
     const handler = createSystemHealthHandler(healthExecutor({ health: healthyFixture(), parity }));
 
     const result = await handler({ response_format: "concise" });
 
+    expect(firstText(result)).toContain("OVERALL: WARNING");
     expect(firstText(result)).toContain(
-      "✓ parity: Last parity check (date unknown): COMPLETED, 0 error(s).",
+      "⚠ parity: Last parity check (date unknown): COMPLETED, error count unknown.",
+    );
+  });
+
+  it("preserves the failed status and live progress when the error count is missing", async () => {
+    const health = healthyFixture();
+    health.array.parityCheckStatus = { status: "RUNNING", progress: 37 };
+    const parity = { parityHistory: [parityCheck({ status: "FAILED", errors: null })] };
+    const handler = createSystemHealthHandler(healthExecutor({ health, parity }));
+
+    const result = await handler({ response_format: "detailed" });
+
+    expect(result.structuredContent).toMatchObject({ overall: "warning" });
+    expect(firstText(result)).toContain(
+      "FAILED, error count unknown. A parity check is running (37% done).",
     );
   });
 

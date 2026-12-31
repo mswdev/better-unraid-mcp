@@ -147,8 +147,17 @@ describe("parity_history handler", () => {
     });
 
     expect(firstText(result)).toMatch(/unknown/);
-    expect(firstText(result)).toMatch(/0 errors/);
+    expect(firstText(result)).toContain("error count unknown");
     expect(firstText(result)).toMatch(/unknown speed/);
+  });
+
+  it("preserves an unknown error count as null in detailed output", async () => {
+    const result = await createParityHistoryHandler(fakeExecutor(nullFields))({
+      response_format: "detailed",
+      limit: 1,
+    });
+
+    expect(JSON.parse(firstText(result))).toEqual(nullFields.parityHistory);
   });
 });
 

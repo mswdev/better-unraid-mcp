@@ -45,10 +45,10 @@ function summarize(checks: ParityChecks): string {
   if (checks.length === 0) {
     return "No parity checks recorded.";
   }
-  const lines = checks.map(
-    (check) =>
-      `- ${check.status} on ${check.date ?? "unknown"}: ${check.errors ?? 0} errors, ${renderSpeed(check.speed)}`,
-  );
+  const lines = checks.map((check) => {
+    const count = check.errors === null ? "error count unknown" : `${check.errors} errors`;
+    return `- ${check.status} on ${check.date ?? "unknown"}: ${count}, ${renderSpeed(check.speed)}`;
+  });
   return [`Recent parity checks (${checks.length}):`, ...lines].join("\n");
 }
 

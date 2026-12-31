@@ -1,6 +1,7 @@
 import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
 import { parse } from "graphql";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ParityHistoryDocument } from "../types/unraid/graphql.js";
 import { UnraidClient } from "./client.js";
 import { UnraidApiError } from "./errors.js";
 import type { TokenBucket } from "./rate-limit.js";
@@ -51,6 +52,57 @@ describe("UnraidClient.execute", () => {
 
     await expect(client.execute(PingDoc)).rejects.toThrow(/no data/);
   });
+});
+
+describe("UnraidClient parity history field errors", () => {
+  const message = "Int cannot represent non-integer value: NaN";
+  const path = ["parityHistory", 1, "errors"];
+  const missingCount = { message, path };
+  const data = { parityHistory: [{ errors: 0 }, { errors: null }, { errors: null }] };
+
+  it("keeps all checks when only nullable error counts failed to serialize", async () => {
+    const errors = [missingCount, { message, path: ["parityHistory", 2, "errors"] }];
+    const client = clientWith({ data, errors });
+
+    await expect(client.execute(ParityHistoryDocument)).resolves.toEqual(data);
+  });
+
+  it("still rejects a response that also contains a permission failure", async () => {
+    const errors = [missingCount, { message: "forbidden", path }];
+    const client = clientWith({ data, errors });
+
+    await expect(client.execute(ParityHistoryDocument)).rejects.toThrow("forbidden");
+  });
+
+  it("never applies the exception to other documents", async () => {
+    const client = clientWith({ data, errors: [missingCount] });
+
+    await expect(client.execute(PingDoc)).rejects.toThrow(UnraidApiError);
+  });
+
+  it.each([
+    { errorPath: undefined },
+    { errorPath: ["parityHistory", 1, "errors", "nested"] },
+    { errorPath: ["anotherField", 1, "errors"] },
+    { errorPath: ["parityHistory", 1, "duration"] },
+    { errorPath: ["parityHistory", "1", "errors"] },
+    { errorPath: ["parityHistory", 1.5, "errors"] },
+    { errorPath: ["parityHistory", 8, "errors"] },
+    { errorPath: ["parityHistory", 0, "errors"] },
+  ])("rejects an unmatched path $errorPath", async ({ errorPath }) => {
+    const client = clientWith({ data, errors: [{ message, path: errorPath }] });
+
+    await expect(client.execute(ParityHistoryDocument)).rejects.toThrow(UnraidApiError);
+  });
+
+  it.each([null, {}, { parityHistory: null }])(
+    "requires returned history data (%j)",
+    async (payload) => {
+      const client = clientWith({ data: payload, errors: [missingCount] });
+
+      await expect(client.execute(ParityHistoryDocument)).rejects.toThrow(UnraidApiError);
+    },
+  );
 });
 
 describe("UnraidClient rate limiting and retry", () => {

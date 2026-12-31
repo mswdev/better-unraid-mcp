@@ -152,13 +152,13 @@ function activeCheckClause(live: HealthArray["parityCheckStatus"]): string {
   return ` A parity check is ${live.status.toLowerCase()} (${live.progress ?? 0}% done).`;
 }
 
-/** Scores the newest recorded check: any errors, or a FAILED outcome, is a warning. */
+/** Only a reported zero can rule out errors in the newest recorded check. */
 function scoreLastCheck(check: ParityChecks[number]): Pick<SubsystemHealth, "severity" | "detail"> {
-  const errors = check.errors ?? 0;
-  const isProblem = errors > 0 || check.status === FAILED_PARITY_STATUS;
+  const isProblem = check.errors !== 0 || check.status === FAILED_PARITY_STATUS;
+  const errorSummary = check.errors === null ? "error count unknown" : `${check.errors} error(s)`;
   return {
     severity: isProblem ? "warning" : "ok",
-    detail: `Last parity check (${check.date ?? "date unknown"}): ${check.status}, ${errors} error(s).`,
+    detail: `Last parity check (${check.date ?? "date unknown"}): ${check.status}, ${errorSummary}.`,
   };
 }
 
@@ -480,7 +480,7 @@ export function registerSystemHealth(server: McpServer, client: GraphQLExecutor)
     {
       title: "System Health Rollup",
       description:
-        "Read-only. One severity-scored health report (OK / WARNING / CRITICAL) across array state, capacity, disk status and temperatures, parity (the last recorded check's outcome and error count, plus any check in progress), unread notifications, UPS, and container update status (pending updates, rebuild-ready, or unknown) — start here instead of assembling health from separate reads. Thresholds: capacity warns at 90% and goes critical at 95%; disk temps warn at 50°C and go critical at 60°C; a last parity check with errors or a FAILED outcome warns. Follow up with array_status, disk_list, parity_history, or notification_alerts for depth.",
+        "Read-only. One severity-scored health report (OK / WARNING / CRITICAL) across array state, capacity, disk status and temperatures, parity (the last recorded check's outcome and error count, plus any check in progress), unread notifications, UPS, and container update status (pending updates, rebuild-ready, or unknown) — start here instead of assembling health from separate reads. Thresholds: capacity warns at 90% and goes critical at 95%; disk temps warn at 50°C and go critical at 60°C. The latest parity check warns on errors, an unknown error count, or a FAILED outcome. Follow up with array_status, disk_list, parity_history, or notification_alerts for depth.",
       inputSchema,
       outputSchema,
       annotations: {

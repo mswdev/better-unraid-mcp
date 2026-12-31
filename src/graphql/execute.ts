@@ -21,10 +21,16 @@ export interface GraphQLExecuteOptions {
   dispatchers?: DispatcherPool;
 }
 
+/** A GraphQL error can identify a failing field within a partial response. */
+export interface GraphQLResponseError {
+  message: string;
+  path?: (string | number)[];
+}
+
 /** Raw GraphQL response envelope. */
 export interface GraphQLResponse<TData> {
   data?: TData | null;
-  errors?: Array<{ message: string }>;
+  errors?: GraphQLResponseError[];
 }
 
 /** A non-2xx HTTP response from the Unraid endpoint, carrying its status. */
